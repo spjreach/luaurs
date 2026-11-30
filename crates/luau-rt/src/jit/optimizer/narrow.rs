@@ -34,6 +34,8 @@ pub fn run(t: &mut Trace) -> bool {
                 use luau_common::bytecode::BuiltinFunction as B;
                 b == B::MathFloor as u8 || b == B::MathCeil as u8
             }
+            // (lengths are integers)
+            Op::TLen { .. } | Op::SLen { .. } => t.insts[i].ty == IrType::Number,
             // (checked before the loop when a proof uses it)
             Op::SLoad { .. } => i < l && t.insts[i].ty == IrType::Number,
             _ => false,

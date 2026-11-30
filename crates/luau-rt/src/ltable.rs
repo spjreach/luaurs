@@ -468,8 +468,11 @@ unsafe fn resize(L: *mut lua_State, t: *mut LuaTable, nasize: i32, mut nhsize: i
     let memcat = (*t).hdr.memcat;
 
     let mut newarray = (*t).array;
+    // (a big growing array: zeroed memory - a zero TValue is nil - so the new
+    // part needs no clearing, fresh pages come zeroed)
+    let zeroed = nasize > oldsizearray && (nasize as usize - oldsizearray as usize) * std::mem::size_of::<TValue>() >= 1 << 16;
     if nasize != oldsizearray {
-        newarray = luaM_newarray::<TValue>(L, nasize as usize, memcat);
+        newarray = if zeroed { crate::lmem::luaM_newarray_zeroed::<TValue>(L, nasize as usize, memcat) } else { luaM_newarray::<TValue>(L, nasize as usize, memcat) };
         if nasize < oldsizearray {
             if nasize != 0 {
                 ptr::copy_nonoverlapping(oldarray, newarray, nasize as usize);
@@ -478,8 +481,10 @@ unsafe fn resize(L: *mut lua_State, t: *mut LuaTable, nasize: i32, mut nhsize: i
             if oldsizearray != 0 {
                 ptr::copy_nonoverlapping(oldarray, newarray, oldsizearray as usize);
             }
-            for i in oldsizearray..nasize {
-                setnilvalue(newarray.add(i as usize));
+            if !zeroed {
+                for i in oldsizearray..nasize {
+                    setnilvalue(newarray.add(i as usize));
+                }
             }
         }
     }

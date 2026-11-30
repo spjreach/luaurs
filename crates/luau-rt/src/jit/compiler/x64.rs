@@ -1223,7 +1223,33 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             Op::StrMap { s, kind } => {
                 let live = live_across(i);
                 let cache = Box::leak(Box::new([[0u64; 3]; 64])) as *mut _ as u64;
-                call_out(&mut a, &live, helpers::str_map as usize, &[Arg::L, Arg::G(g(*s)?), Arg::Imm(*kind as u64), Arg::Imm(cache)]);
+                // the cache's hit inline (the helper's hash: (s >> 4) * K >>
+                // 58, entries [s, GC epoch, result]); the call on a miss
+                let sr = g(*s)?;
+                let slow = a.label();
+                let done = a.label();
+                if !crate::trace_flag!("LUAU_TRACE_NOINLINECACHE") {
+                    a.mov_rr(R::Rax, sr);
+                    a.shift64_ri(5, R::Rax, 4);
+                    a.mov_ri64(R::Rcx, 0x9E37_79B9_7F4A_7C15);
+                    a.imul64_rr(R::Rax, R::Rcx);
+                    a.shift64_ri(5, R::Rax, 58);
+                    a.lea_sib(R::Rax, R::Rax, R::Rax, 1, 0, true);
+                    a.mov_ri64(R::Rcx, cache);
+                    a.lea_sib(R::Rax, R::Rcx, R::Rax, 3, 0, true);
+                    a.cmp_rm(sr, R::Rax, 0);
+                    a.jcc(Cond::NE, slow);
+                    a.mov_ri64(R::Rcx, &crate::lgc::GC_EPOCH as *const _ as u64);
+                    a.load(R::Rcx, R::Rcx, 0);
+                    a.cmp_rm(R::Rcx, R::Rax, 8);
+                    a.jcc(Cond::NE, slow);
+                    a.load(R::Rax, R::Rax, 16);
+                    a.test_rr(R::Rax, R::Rax);
+                    a.jcc(Cond::NE, done);
+                }
+                a.bind(slow);
+                call_out(&mut a, &live, helpers::str_map as usize, &[Arg::L, Arg::G(sr), Arg::Imm(*kind as u64), Arg::Imm(cache)]);
+                a.bind(done);
                 if let Home::G(d) = dst {
                     a.mov_rr(d, R::Rax);
                 }
@@ -1231,7 +1257,44 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             Op::StrSub { s, i: x, j: y } => {
                 let live = live_across(i);
                 let cache = Box::leak(Box::new([[0u64; 4]; 128])) as *mut _ as u64;
-                call_out(&mut a, &live, helpers::str_sub as usize, &[Arg::L, Arg::G(g(*s)?), Arg::F(f(*x)?), Arg::F(f(*y)?), Arg::Imm(cache)]);
+                // the cache's hit inline (the helper's hash and key: entries
+                // [s, key of i and j, GC epoch, result]); the call on a miss
+                let (sr, xi, xj) = (g(*s)?, f(*x)?, f(*y)?);
+                let slow = a.label();
+                let done = a.label();
+                if !crate::trace_flag!("LUAU_TRACE_NOINLINECACHE") {
+                    a.movq_rx(R::Rax, xi);
+                    a.movq_rx(R::Rcx, xj);
+                    // rdx = key = ib ^ rotl(jb, 32)
+                    a.mov_rr(R::Rdx, R::Rcx);
+                    a.shift64_ri(0, R::Rdx, 32);
+                    a.alu64_rr(0x31, R::Rdx, R::Rax);
+                    // rax = (s ^ rotl(ib, 17) ^ rotl(jb, 41)) * K >> 57
+                    a.shift64_ri(0, R::Rax, 17);
+                    a.shift64_ri(0, R::Rcx, 41);
+                    a.alu64_rr(0x31, R::Rax, R::Rcx);
+                    a.alu64_rr(0x31, R::Rax, sr);
+                    a.mov_ri64(R::Rcx, 0x9E37_79B9_7F4A_7C15);
+                    a.imul64_rr(R::Rax, R::Rcx);
+                    a.shift64_ri(5, R::Rax, 57);
+                    a.shift64_ri(4, R::Rax, 5);
+                    a.mov_ri64(R::Rcx, cache);
+                    a.alu64_rr(0x01, R::Rax, R::Rcx);
+                    a.cmp_rm(sr, R::Rax, 0);
+                    a.jcc(Cond::NE, slow);
+                    a.cmp_rm(R::Rdx, R::Rax, 8);
+                    a.jcc(Cond::NE, slow);
+                    a.mov_ri64(R::Rcx, &crate::lgc::GC_EPOCH as *const _ as u64);
+                    a.load(R::Rcx, R::Rcx, 0);
+                    a.cmp_rm(R::Rcx, R::Rax, 16);
+                    a.jcc(Cond::NE, slow);
+                    a.load(R::Rax, R::Rax, 24);
+                    a.test_rr(R::Rax, R::Rax);
+                    a.jcc(Cond::NE, done);
+                }
+                a.bind(slow);
+                call_out(&mut a, &live, helpers::str_sub as usize, &[Arg::L, Arg::G(sr), Arg::F(xi), Arg::F(xj), Arg::Imm(cache)]);
+                a.bind(done);
                 if let Home::G(d) = dst {
                     a.mov_rr(d, R::Rax);
                 }

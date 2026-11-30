@@ -591,7 +591,10 @@ unsafe fn freeobj(L: *mut lua_State, o: *mut GCObject) {
 
 unsafe fn shrinkbuffers(L: *mut lua_State) {
     let g = (*L).global;
-    if (*g).strt.nuse < ((*g).strt.size / 4) as u32 && (*g).strt.size > LUA_MINSTRTABSIZE * 2 {
+    // (C++ halves below a quarter full: with short-lived strings made in
+    // bursts that thrashed - halved every cycle, doubled again right after;
+    // the table's size is not observable)
+    if (*g).strt.nuse < ((*g).strt.size / 16) as u32 && (*g).strt.size > LUA_MINSTRTABSIZE * 2 {
         let ns = (*g).strt.size / 2;
         let _ = luaD_rawrunprotected(L, &mut || luaS_resize(L, ns));
     }

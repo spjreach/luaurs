@@ -127,6 +127,36 @@ unsafe fn sys_alloc(g: *mut global_State, size: usize) -> *mut u8 {
     std::alloc::alloc(sys_layout(size))
 }
 
+/// `sys_alloc` of zeroed memory.
+unsafe fn sys_alloc_zeroed(g: *mut global_State, size: usize) -> *mut u8 {
+    if over_limit(g, size) {
+        return ptr::null_mut();
+    }
+    std::alloc::alloc_zeroed(sys_layout(size))
+}
+
+/// An array of `n` zeroed elements (a zero TValue is nil): big arrays get
+/// fresh zero pages from the system instead of being cleared.
+pub unsafe fn luaM_newarray_zeroed<T>(L: *mut lua_State, n: usize, memcat: u8) -> *mut T {
+    let size = luaM_arraysize(n, std::mem::size_of::<T>());
+    if size == usize::MAX {
+        luaM_toobig(L);
+    }
+    if sizeclass(size) >= 0 {
+        let p = luaM_new_(L, size, memcat);
+        ptr::write_bytes(p, 0, size);
+        return p as *mut T;
+    }
+    let g = (*L).global;
+    let block = sys_alloc_zeroed(g, size);
+    if block.is_null() && size > 0 {
+        luaD_throw(L, LUA_ERRMEM);
+    }
+    (*g).totalbytes += size;
+    (*g).memcatbytes[memcat as usize] += size;
+    block as *mut T
+}
+
 #[inline(always)]
 unsafe fn sys_free(p: *mut u8, size: usize) {
     std::alloc::dealloc(p, sys_layout(size))

@@ -883,7 +883,7 @@ unsafe fn addquoted(L: *mut lua_State, b: &mut luaL_Strbuf, arg: i32) {
 }
 
 /// `scanformat`: returns the spec bytes and the index of the conversion.
-unsafe fn scanformat(L: *mut lua_State, f: &[u8], mut i: usize) -> (Vec<u8>, usize) {
+unsafe fn scanformat<'f>(L: *mut lua_State, f: &'f [u8], mut i: usize) -> (&'f [u8], usize) {
     let start = i;
     while i < f.len() && FLAGS.contains(&f[i]) {
         i += 1;
@@ -910,7 +910,7 @@ unsafe fn scanformat(L: *mut lua_State, f: &[u8], mut i: usize) -> (Vec<u8>, usi
     if digit(i) {
         luaL_error(L, "invalid format (width or precision too long)");
     }
-    (f[start..i].to_vec(), i)
+    (&f[start..i], i)
 }
 
 unsafe fn str_format(L: *mut lua_State) -> i32 {
@@ -944,10 +944,18 @@ unsafe fn str_format(L: *mut lua_State) -> i32 {
             if arg > top {
                 luaL_error_owned(L, format!("missing argument #{}", arg));
             }
-            let (specb, ci) = scanformat(L, &fmt, i);
+            let (specb, ci) = scanformat(L, fmt, i);
             let conv = fmt.get(ci).copied().unwrap_or(0);
             i = ci + 1;
-            let sp = parse_spec(&specb);
+            // (plain %d / %s: straight into the buffer)
+            if specb.is_empty() && (conv == b'd' || conv == b'i') && lua_type(L, arg) == LUA_TNUMBER {
+                let n = lua_tonumber(L, arg);
+                if n >= -9007199254740992.0 && n <= 9007199254740992.0 {
+                    crate::lnumutils::luai_int2str(&mut b.buf, n as i64);
+                    continue;
+                }
+            }
+            let sp = parse_spec(specb);
             match conv {
                 b'c' => {
                     let v = luaL_checknumber(L, arg) as i32;

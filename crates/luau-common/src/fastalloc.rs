@@ -341,6 +341,19 @@ unsafe impl GlobalAlloc for FastAlloc {
         block
     }
 
+    /// Large blocks come zeroed from the system (fresh pages: no clearing);
+    /// the others are cleared here.
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !arena().on && !is_medium(&layout) {
+            return System.alloc_zeroed(layout);
+        }
+        let p = self.alloc(layout);
+        if !p.is_null() {
+            std::ptr::write_bytes(p, 0, layout.size());
+        }
+        p
+    }
+
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if in_arena(arena(), ptr as usize) {
