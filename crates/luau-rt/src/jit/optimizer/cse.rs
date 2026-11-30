@@ -45,7 +45,7 @@ pub fn run(t: &mut Trace) -> bool {
     let loop_at = loop_index(t);
     let backs = phi_back_refs(t);
     let mut map = identity(t);
-    let mut seen: HashMap<Key, Ref> = HashMap::default();
+    let mut seen: HashMap<Key, Ref> = luau_common::fasthash::map_with_capacity(t.insts.len());
     let mut changed = false;
 
     for i in 0..t.insts.len() {

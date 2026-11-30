@@ -84,8 +84,11 @@ fn check(t: &Trace, after: &str) -> Result<(), String> {
 
 pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     pass_time("(start)");
-    for _ in 0..5 {
+    for round in 0..5 {
         let mut changed = false;
+        if crate::trace_flag!("LUAU_TRACE_ROUNDS") {
+            eprintln!("[ROUND] {}", round);
+        }
 
         changed |= constant_folding::run(t);
         check(t, "constant_folding")?;
@@ -141,7 +144,8 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     if t.sinks.is_empty() && abc::run(t) {
         check(t, "abc")?;
     }
-    validate(t)
+    // (the compiler validates the trace once more before generating code)
+    check(t, "end")
 }
 
 /// Convenience entry point for callers that already checked the trace.

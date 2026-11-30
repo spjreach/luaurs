@@ -37,22 +37,26 @@ use crate::lobject::{lua_State, Proto, StkId};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// L->singlestep before recording forced it on (so calls from C -
-    /// metamethods - run in the single-step interpreter the recorder sees)
-    static SAVED_SS: Cell<Option<(usize, bool)>> = const { Cell::new(None) };
     static RECORDER: RefCell<Option<(recorder::Recorder, StkId)>> = const { RefCell::new(None) };
-    static RECORDING: Cell<bool> = const { Cell::new(false) };
 }
+/// L->singlestep before recording forced it on (so calls from C -
+/// metamethods - run in the single-step interpreter the recorder sees)
+#[thread_local]
+static SAVED_SS: Cell<Option<(usize, bool)>> = Cell::new(None);
+/// (read by every hook: a native thread-local, `thread_local!` goes through
+/// an OS TLS key on this target)
+#[thread_local]
+static RECORDING: Cell<bool> = Cell::new(false);
 
 unsafe fn begin_recording(L: *mut lua_State) {
-    SAVED_SS.with(|s| s.set(Some((L as usize, (*L).singlestep))));
+    SAVED_SS.set(Some((L as usize, (*L).singlestep)));
     (*L).singlestep = true;
-    RECORDING.with(|r| r.set(true));
+    RECORDING.set(true);
 }
 
 unsafe fn end_recording() {
-    RECORDING.with(|r| r.set(false));
-    if let Some((l, ss)) = SAVED_SS.with(|s| s.take()) {
+    RECORDING.set(false);
+    if let Some((l, ss)) = SAVED_SS.take() {
         (*(l as *mut lua_State)).singlestep = ss;
     }
 }
@@ -61,7 +65,7 @@ unsafe fn end_recording() {
 /// single-step interpreter before every instruction).
 #[inline(always)]
 pub fn is_recording() -> bool {
-    RECORDING.with(|r| r.get())
+    RECORDING.get()
 }
 
 /// Side exits a compiled trace may take before it is dropped and the loop
@@ -167,7 +171,7 @@ pub unsafe fn on_backedge(L: *mut lua_State, p: *mut Proto, header: u32, base: S
         let f: compiler::TraceFn = std::mem::transmute(entry);
         let t0 = cycles();
         let ex = f(base, L);
-        LAST_RUN.with(|c| c.set(cycles().wrapping_sub(t0)));
+        LAST_RUN.set(cycles().wrapping_sub(t0));
         return handle_exit(L, p, header, base, id, ex, moved);
     }
     let start = state::with(|s| {
@@ -266,7 +270,7 @@ unsafe fn handle_exit(L: *mut lua_State, p: *mut Proto, header: u32, base: StkId
         // loop header, then linked to the exit); exits that can't be
         // side-traced count toward the storm limit, which drops the trace
         // for a re-record.
-        let run = LAST_RUN.with(|c| c.get());
+        let run = LAST_RUN.get();
         let (storm, resume, frames, side, top) = state::with(|s| {
             let max_sides = if crate::trace_flag!("LUAU_TRACE_SIDES64") { 64 } else { 256 };
             let (nsides, root_end) = match s.traces.get(&key) {
@@ -622,7 +626,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
                 .collect();
             s.remove_root(root_key);
             if let Some((_, h)) = t.link.filter(|l| l.1 == trace::RET_HEADER || (l.1 & 0xC000_0000) == trace::CONT_FLAG) {
-                set_end_exit(tag, t.snapshots.len() as u32 - 1, h);
+                set_end_exit(tag, t.snapshots.len() as u32 - 1, h, t.snapshots.last().map_or(0, |l| l.pc));
             }
             s.by_tag.insert(tag, state::TraceKey::Root(root_key.0, root_key.1));
             s.traces.insert(root_key, t);
@@ -638,7 +642,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
             let slot = (parent.link_table as *mut usize).wrapping_add(k as usize);
             unsafe { *slot = native.entry };
             if let Some((_, h)) = t.link.filter(|l| l.1 == trace::RET_HEADER || (l.1 & 0xC000_0000) == trace::CONT_FLAG) {
-                set_end_exit(tag, t.snapshots.len() as u32 - 1, h);
+                set_end_exit(tag, t.snapshots.len() as u32 - 1, h, t.snapshots.last().map_or(0, |l| l.pc));
             }
             s.by_tag.insert(tag, state::TraceKey::Side(tag));
             s.sides.insert(tag, t);
@@ -877,10 +881,11 @@ struct LoopCell {
 /// a loop that only runs a few iterations per entry is faster left native.
 const MIN_TRACE_CYCLES: u64 = 800;
 
-thread_local! {
-    /// cycles the last trace run took (rdtsc)
-    static LAST_RUN: Cell<u64> = const { Cell::new(u64::MAX) };
-}
+/// cycles the last trace run took (rdtsc); a native thread-local:
+/// `thread_local!` goes through an OS TLS key on this target, with a guard
+/// call per access, and this one is set on every trace run
+#[thread_local]
+static LAST_RUN: Cell<u64> = Cell::new(u64::MAX);
 
 #[inline(always)]
 fn cycles() -> u64 {
@@ -896,7 +901,7 @@ fn cycles() -> u64 {
 /// instruction (recording, or a run that stops at native code).
 #[inline(always)]
 pub fn ss_hooks() -> bool {
-    RECORDING.with(|r| r.get()) || STOP_DEPTH.with(|d| d.get()) >= 0
+    RECORDING.get() || STOP_DEPTH.with(|d| d.get()) >= 0
 }
 
 #[inline(always)]
@@ -1095,7 +1100,7 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
             let seen = cell.seen.add(k as usize);
             *seen = (*seen).saturating_add(1);
         }
-        LAST_RUN.with(|c| c.set(ran));
+        LAST_RUN.set(ran);
         let id = state::with(|s| s.traces.get(&(p as usize, header)).map(|t| t.id)).unwrap_or(trace::TraceId(0));
         let resume = handle_exit(L, p, header, base, id, ex, false).unwrap_or(header);
         *ctr = 1;
@@ -1107,12 +1112,12 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
             if is_recording() || !native_entry(p, npc) { run_until_native(L, npc, depth) } else { npc as usize }
         };
     }
-    LAST_RUN.with(|c| c.set(u64::MAX));
+    LAST_RUN.set(u64::MAX);
     let resume = on_backedge(L, p, header, base).unwrap_or(header);
     if resume == LEFT_VM {
         return 0;
     }
-    let ran = LAST_RUN.with(|c| c.get());
+    let ran = LAST_RUN.get();
     // cache the loop's trace for the next entries
     state::with(|s| {
         if let Some(t) = s.traces.get(&(p as usize, header)) {
@@ -1174,10 +1179,13 @@ const FUNC_GO_ON: usize = 3;
 thread_local! {
     /// the cells of each function's native code (by proto)
     static FUNC_CELLS: std::cell::RefCell<state::HashMap<usize, Vec<usize>>> = std::cell::RefCell::new(state::HashMap::default());
-    /// per trace tag: the exit that ends it as a function trace: (snapshot,
-    /// RET_HEADER - a RETURN out of the recursion - or a continuation's key)
-    static END_EXIT: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+
+/// per trace tag: the exit that ends it as a function trace: (snapshot,
+/// RET_HEADER - a RETURN out of the recursion - or a continuation's key,
+/// the snapshot's pc); read on every function trace run (native TLS)
+#[thread_local]
+static END_EXIT: std::cell::RefCell<Vec<(u32, u32, u32)>> = std::cell::RefCell::new(Vec::new());
 
 /// A new cell for native code of `p` (lives as long as the code).
 pub fn new_func_cell(p: *mut Proto) -> *mut FuncCell {
@@ -1201,14 +1209,12 @@ fn set_func_cells(p: usize, entry: usize) {
     });
 }
 
-fn set_end_exit(tag: u16, k: u32, h: u32) {
-    END_EXIT.with(|r| {
-        let mut r = r.borrow_mut();
-        if r.len() <= tag as usize {
-            r.resize(tag as usize + 1, (u32::MAX, 0));
-        }
-        r[tag as usize] = (k, h);
-    });
+fn set_end_exit(tag: u16, k: u32, h: u32, pc: u32) {
+    let mut r = END_EXIT.borrow_mut();
+    if r.len() <= tag as usize {
+        r.resize(tag as usize + 1, (u32::MAX, 0, 0));
+    }
+    r[tag as usize] = (k, h, pc);
 }
 
 /// Called by native code at the entry of a function that may recurse when
@@ -1238,7 +1244,7 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
         let f: compiler::TraceFn = std::mem::transmute(cell.entry);
         let t0 = cycles();
         let ex = f(base, L);
-        LAST_RUN.with(|c| c.set(cycles().wrapping_sub(t0)));
+        LAST_RUN.set(cycles().wrapping_sub(t0));
         return func_exit(L, p, ex, cell, depth);
     }
     // recorded once the function calls itself often enough
@@ -1314,11 +1320,10 @@ unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, 
         return NATIVE_LEAVE;
     }
     let (tag, k) = (((ex >> 16) & 0x7fff) as u16, ex & 0xffff);
-    let end = END_EXIT.with(|r| r.borrow().get(tag as usize).copied());
-    if let (0, Some((ek, h))) = (ex & 0x8000_0000, end) {
+    let end = END_EXIT.borrow().get(tag as usize).copied();
+    if let (0, Some((ek, h, epc))) = (ex & 0x8000_0000, end) {
         if ek == k && !crate::trace_flag!("LUAU_TRACE_NOFASTRET") {
-            let pc = state::with(|s| s.by_tag_mut(tag).map(|t| t.snapshots[k as usize].pc));
-            if let Some(pc) = pc {
+            if let Some(pc) = Some(epc) {
                 let ci = (*L).ci;
                 let at = (*(*ci).p).code.add(pc as usize);
                 (*ci).savedpc = at;

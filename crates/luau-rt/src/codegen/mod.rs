@@ -91,11 +91,34 @@ pub unsafe fn compile_lazy(L: *mut lua_State, idx: i32) -> (u32, u32) {
     }
     crate::lvmexecute::ENTER_STUB.store(stub, std::sync::atomic::Ordering::Relaxed);
     let p = Closure::proto(cl);
+    // (a small chunk is compiled at once: a few milliseconds at most, not
+    // paid on first calls later; lazily only where most functions of a big
+    // chunk would never run)
+    if tree_size(p, EAGER_BELOW) < EAGER_BELOW {
+        let mut stats = (0, 0);
+        compile_tree(p, &mut stats);
+        return stats;
+    }
     for i in 0..(*p).sizep as usize {
         mark_tree(*(*p).p.add(i));
     }
     let ok = in_debug_range() && x64::compile_proto(p);
     (ok as u32, !ok as u32)
+}
+
+/// Bytecode instructions below which a chunk is compiled eagerly.
+const EAGER_BELOW: usize = 50_000;
+
+/// Instructions in `p` and its nested functions (counting stops at `cap`).
+unsafe fn tree_size(p: *mut Proto, cap: usize) -> usize {
+    let mut n = (*p).sizecode as usize;
+    for i in 0..(*p).sizep as usize {
+        if n >= cap {
+            break;
+        }
+        n += tree_size(*(*p).p.add(i), cap - n);
+    }
+    n
 }
 
 unsafe fn compile_tree(p: *mut Proto, stats: &mut (u32, u32)) {
