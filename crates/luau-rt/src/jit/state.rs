@@ -188,37 +188,60 @@ impl JitState {
 
 static ENABLED_OVERRIDE: AtomicI8 = AtomicI8::new(-1);
 
-thread_local! {
-    static STATE: RefCell<JitState> = RefCell::new(JitState::new());
+// Native thread-locals: `thread_local!` goes through an OS TLS key on
+// this target (windows-gnu), with a guard call on every access, and trace
+// exits reach the state on every exit. The state is created on first use
+// and kept for the thread's lifetime (its traces' code is never freed
+// either).
+#[thread_local]
+static mut STATE: *const RefCell<JitState> = std::ptr::null();
+
+#[thread_local]
+static GENERATION: std::cell::Cell<u64> = std::cell::Cell::new(1);
+
+#[inline(always)]
+fn state_cell() -> &'static RefCell<JitState> {
+    // SAFETY: thread-local; once set, the pointer stays valid (leaked)
+    unsafe {
+        let p = STATE;
+        if !p.is_null() {
+            return &*p;
+        }
+        init_state()
+    }
 }
 
-thread_local! {
-    static GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+#[cold]
+#[inline(never)]
+unsafe fn init_state() -> &'static RefCell<JitState> {
+    let cell: &'static RefCell<JitState> = Box::leak(Box::new(RefCell::new(JitState::new())));
+    STATE = cell;
+    cell
 }
 
 /// Changes whenever a compiled trace is dropped (caches of trace entry
 /// points compare it).
+#[inline]
 pub fn generation() -> u64 {
-    GENERATION.with(|g| g.get())
+    GENERATION.get()
 }
 
 fn bump_generation() {
-    GENERATION.with(|g| g.set(g.get() + 1));
+    GENERATION.set(GENERATION.get() + 1);
 }
 
 /// Runs `f` with this thread's JIT state.
+#[inline]
 pub fn with<R>(f: impl FnOnce(&mut JitState) -> R) -> R {
-    STATE.with(|s| f(&mut s.borrow_mut()))
+    f(&mut state_cell().borrow_mut())
 }
 
 /// Like `with`, but does nothing while the thread's state is being torn
 /// down or is in use (functions freed during thread exit).
 pub fn try_with(f: impl FnOnce(&mut JitState)) {
-    let _ = STATE.try_with(|s| {
-        if let Ok(mut s) = s.try_borrow_mut() {
-            f(&mut s)
-        }
-    });
+    if let Ok(mut s) = state_cell().try_borrow_mut() {
+        f(&mut s)
+    }
 }
 
 pub fn enabled() -> bool {

@@ -1,4 +1,5 @@
 #![feature(explicit_tail_calls)]
+#![feature(thread_local)]
 #![feature(core_intrinsics)]
 #![allow(internal_features)]
 #![allow(incomplete_features)]
