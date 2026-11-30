@@ -8,7 +8,7 @@
 use super::super::ir::instruction::{Inst, Op, Ref};
 use super::super::trace::Trace;
 use super::util::{identity, loop_index, map_op, phi_back_refs, rewrite};
-use std::collections::HashMap;
+use luau_common::fasthash::HashMap;
 use std::hash::{Hash, Hasher};
 
 /// A pure instruction as a map key: equal when region, type and op are
@@ -45,7 +45,7 @@ pub fn run(t: &mut Trace) -> bool {
     let loop_at = loop_index(t);
     let backs = phi_back_refs(t);
     let mut map = identity(t);
-    let mut seen: HashMap<Key, Ref> = HashMap::new();
+    let mut seen: HashMap<Key, Ref> = HashMap::default();
     let mut changed = false;
 
     for i in 0..t.insts.len() {

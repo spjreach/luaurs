@@ -8,6 +8,7 @@
 use super::ir::validate;
 use super::trace::Trace;
 
+pub mod abc;
 pub mod constant_folding;
 pub mod copy_propagation;
 pub mod cse;
@@ -133,6 +134,12 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
             let _ = cse::run(t) | dce::run(t);
             check(t, "cse+dce")?;
         }
+    }
+    // (with the array sizes hoisted: counting loops' bounds checks move
+    // before the loop; not with sunk tables, whose states the reordering
+    // passes after sinking don't all keep)
+    if t.sinks.is_empty() && abc::run(t) {
+        check(t, "abc")?;
     }
     validate(t)
 }

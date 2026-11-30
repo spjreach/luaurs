@@ -392,6 +392,14 @@ impl Asm {
 
     // -- control flow -----------------------------------------------------
 
+    /// lea dst, [rip + label]
+    pub fn lea_label(&mut self, dst: R, l: Label) {
+        self.rex(true, dst as u8, 0, 0, false);
+        self.byte(0x8d);
+        self.byte(((dst as u8 & 7) << 3) | 5);
+        self.fixups.push((self.pos(), l));
+        self.dword(0);
+    }
     pub fn jmp(&mut self, l: Label) {
         self.byte(0xe9);
         self.fixups.push((self.pos(), l));
@@ -810,6 +818,29 @@ impl Asm {
         self.rex(false, b as u8, 0, a as u8, false);
         self.byte(0x39);
         self.modrm_rr(b as u8, a as u8);
+    }
+    /// lea dst, [base + index * (1 << scale) + disp] (`wide`: 64-bit
+    /// result, else the low 32 bits, zero-extended)
+    pub fn lea_sib(&mut self, dst: R, base: R, index: R, scale: u8, disp: i32, wide: bool) {
+        debug_assert!(index != R::Rsp && scale <= 3 && self.pidx.is_none());
+        self.rex(wide, dst as u8, index as u8, base as u8, false);
+        self.byte(0x8d);
+        let b = base as u8;
+        // (rbp / r13 as base need a displacement byte)
+        let md = if disp == 0 && b & 7 != 5 { 0 } else if (-128..=127).contains(&disp) { 1 } else { 2 };
+        self.byte((md << 6) | ((dst as u8 & 7) << 3) | 4);
+        self.byte((scale << 6) | ((index as u8 & 7) << 3) | (b & 7));
+        match md {
+            1 => self.byte(disp as i8 as u8),
+            2 => self.dword(disp as u32),
+            _ => {}
+        }
+    }
+    /// lea dst32, [base + disp] (32-bit result, zero-extended)
+    pub fn lea32(&mut self, dst: R, base: R, disp: i32) {
+        self.rex(false, dst as u8, 0, base as u8, false);
+        self.byte(0x8d);
+        self.mem(dst as u8, base, disp);
     }
     /// lea dst, [base + disp]
     pub fn lea(&mut self, dst: R, base: R, disp: i32) {

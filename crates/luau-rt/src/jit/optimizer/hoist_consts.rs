@@ -32,7 +32,7 @@ pub fn move_before_loop(t: &mut Trace, moved: &[usize]) {
     let Some(loop_ref) = t.loop_ref else { return };
     let l = loop_ref.index();
     let n = t.insts.len();
-    let set: std::collections::HashSet<usize> = moved.iter().copied().collect();
+    let set: luau_common::fasthash::HashSet<usize> = moved.iter().copied().collect();
     // new order: pre-loop, the moved ones, Loop, the rest
     let mut order: Vec<usize> = (0..l).collect();
     order.extend(moved.iter().copied());

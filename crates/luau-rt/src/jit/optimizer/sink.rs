@@ -23,7 +23,7 @@ use super::super::ir::instruction::{Op, Ref};
 use super::super::ir::types::IrType;
 use super::super::trace::{Sink, SinkState, Trace};
 use luau_common::bytecode::BuiltinFunction as B;
-use std::collections::{HashMap, HashSet};
+use luau_common::fasthash::{HashMap, HashSet};
 
 /// Instructions whose snapshot lists slots to store before a call (not an
 /// exit): a table in it would have to exist.
@@ -57,7 +57,7 @@ pub fn run(t: &mut Trace) {
         }
     }
     let last_snap = t.snapshots.len() - 1;
-    let mut sunk: HashSet<usize> = HashSet::new();
+    let mut sunk: HashSet<usize> = HashSet::default();
     for &a in &cands {
         if analyse(t, a, &users, &cands) {
             sunk.insert(a);
@@ -126,7 +126,7 @@ fn sink_one(t: &mut Trace, a: usize, users: &[Vec<usize>], snap_users: &[Vec<usi
     events.sort_unstable();
     events.dedup();
     // simulate: replace loads, check guards
-    let mut fields: HashMap<u32, Ref> = HashMap::new();
+    let mut fields: HashMap<u32, Ref> = HashMap::default();
     let mut meta: Option<Ref> = None;
     let mut subst: Vec<(usize, Ref)> = Vec::new();
     let mut states: Vec<(usize, HashMap<u32, Ref>, Option<Ref>)> = Vec::new();
@@ -169,7 +169,7 @@ fn sink_one(t: &mut Trace, a: usize, users: &[Vec<usize>], snap_users: &[Vec<usi
     }
     // the state at position `at` (after every event before it)
     let state_at = |at: usize| -> (HashMap<u32, Ref>, Option<Ref>) {
-        let mut f = HashMap::new();
+        let mut f = HashMap::default();
         let mut m = None;
         for (e, ff, mm) in &states {
             if *e < at {

@@ -29,7 +29,8 @@ use luau_common::bytecode::{get_op_length, Opcode as O};
 
 /// Instructions an if-converted branch may span (both arms, nested ones).
 const IFCONV_MAX: u32 = 24;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use luau_common::fasthash::HashMap;
 
 pub enum Step {
     Continue,
@@ -3177,10 +3178,10 @@ impl Recorder {
         }
         // a dry run first: shape and types, nothing emitted
         let mut budget = IFCONV_MAX;
-        let Some(join) = self.ifc_branch(pc, base, &mut HashMap::new(), None, &mut budget)? else {
+        let Some(join) = self.ifc_branch(pc, base, &mut HashMap::default(), None, &mut budget)? else {
             return Ok(false);
         };
-        let mut env: HashMap<usize, Ref> = HashMap::new();
+        let mut env: HashMap<usize, Ref> = HashMap::default();
         let mut budget = IFCONV_MAX;
         let mut out = Vec::new();
         let j2 = self.ifc_branch(pc, base, &mut env, Some(&mut out), &mut budget)?;
@@ -3474,7 +3475,7 @@ impl Recorder {
         }
         // entry values for the write-only carried slots (typed by the value
         // the body writes: the guard only has to hold for the same tag)
-        let mut synth: HashMap<usize, Ref> = HashMap::new();
+        let mut synth: HashMap<usize, Ref> = HashMap::default();
         for &(s, w) in &written_missing {
             let r = push(&mut out, Inst { op: Op::SLoad { slot: s as u16, guarded: true, snap: entry }, ty: rec.ty(w) });
             synth.insert(s, r);
@@ -3487,7 +3488,7 @@ impl Recorder {
         // (recorded load, its pre-loop value, the stored value it gets back)
         let mut mem_phis: Vec<(usize, Ref, Ref)> = Vec::new();
         if hoist {
-            let carried: std::collections::HashSet<Ref> = written.values().copied().collect();
+            let carried: luau_common::fasthash::HashSet<Ref> = written.values().copied().collect();
             let mut pre: Vec<Option<Ref>> = vec![None; n];
             for (&s, &ld) in &loads {
                 if !written.contains_key(&s) {
@@ -3603,7 +3604,7 @@ impl Recorder {
         }
 
         // body, with snapshots copied and completed
-        let mut snap_map: HashMap<u32, SnapId> = HashMap::new();
+        let mut snap_map: HashMap<u32, SnapId> = HashMap::default();
         for (i, inst) in rec.insts.iter().enumerate() {
             if map[i].is_some() {
                 continue;
@@ -3619,18 +3620,31 @@ impl Recorder {
             if let Some(s) = inst.snapshot() {
                 let ns = *snap_map.entry(s.0).or_insert_with(|| {
                     let old = &rec.snapshots[s.0 as usize];
-                    let mut entries: BTreeMap<u16, Ref> = old.entries.iter().map(|e| (e.slot, rm(e.value))).collect();
+                    // (by slot, the last entry of a slot winning, like a map)
+                    let mut entries: Vec<SnapEntry> = Vec::with_capacity(old.entries.len() + phi_of.len());
+                    entries.extend(old.entries.iter().map(|e| SnapEntry { slot: e.slot, value: rm(e.value) }));
+                    if !entries.windows(2).all(|w| w[0].slot < w[1].slot) {
+                        entries.reverse();
+                        entries.sort_by_key(|e| e.slot);
+                        entries.dedup_by_key(|e| e.slot);
+                    }
                     // carried slots not yet rewritten this iteration hold
                     // the PHI (the stack still has the trace-entry value) -
                     // unless a call of Lua code stored them all
                     if !old.stack_current {
+                        let n0 = entries.len();
                         for (&slot, &phi) in &phi_of {
-                            entries.entry(slot as u16).or_insert(phi);
+                            if entries[..n0].binary_search_by_key(&(slot as u16), |e| e.slot).is_err() {
+                                entries.push(SnapEntry { slot: slot as u16, value: phi });
+                            }
+                        }
+                        if entries.len() > n0 {
+                            entries.sort_unstable_by_key(|e| e.slot);
                         }
                     }
                     out.snapshots.push(Snapshot {
                         pc: old.pc,
-                        entries: entries.into_iter().map(|(slot, value)| SnapEntry { slot, value }).collect(),
+                        entries,
                         ref_limit: Ref(u32::MAX),
                         frames: old.frames.clone(),
                         top: old.top,
@@ -3968,7 +3982,7 @@ unsafe fn builtin_of(l: *mut lua_State, fp: usize) -> Option<u8> {
     MAP.with(|m| {
         let mut m = m.borrow_mut();
         if m.is_none() {
-            let mut map = HashMap::new();
+            let mut map = HashMap::default();
             let globals = (*l).gt;
             let banned = [B::Rawset, B::TableUnpack, B::SelectVararg, B::Setmetatable, B::TableClear];
             for id in 1..=255u8 {
@@ -4047,7 +4061,7 @@ unsafe fn leaf_c(l: *mut lua_State, fp: usize) -> Option<bool> {
     MAP.with(|m| {
         let mut m = m.borrow_mut();
         if m.is_none() {
-            let mut map = HashMap::new();
+            let mut map = HashMap::default();
             let globals = (*l).gt;
             let leaves: [(&str, &[&str]); 4] = [
                 ("math", &["random", "noise"]),

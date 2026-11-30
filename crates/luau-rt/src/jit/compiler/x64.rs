@@ -74,6 +74,9 @@ const TEMP_X: [X; 2] = [X(14), X(15)];
 /// saved registers; side traces run in their root's frame, so it's fixed
 const SPILL_SLOTS: usize = 256;
 const SPILL_BYTES: i32 = SPILL_SLOTS as i32 * 16;
+/// the last spill slot: never allocated; chained exit stubs keep the
+/// exit's number there (see the exit stubs)
+const EXIT_SLOT: u8 = (SPILL_SLOTS - 1) as u8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Home {
@@ -191,6 +194,45 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     let deferred_add: Vec<bool> = (0..n)
         .map(|i| !other_use[i] && operand_use[i] && matches!(t.insts[i].op, Op::AddI32(y, k) if imm_only[k.index()] && !imm_only[y.index()]))
         .collect();
+    // integer + constant values only array-element addresses (of array
+    // bases) read: added into the address instead (`lea` with a
+    // displacement), never computed on their own
+    let fused_add: Vec<Option<(Ref, i32)>> = {
+        let mut fusable: Vec<Option<(Ref, i32)>> = (0..n)
+            .map(|i| match t.insts[i].op {
+                Op::AddI32(y, k) | Op::AddI32(k, y) if imm_only[k.index()] && !imm_only[y.index()] => match t.inst(k).op {
+                    Op::KI32(c) if (-(1 << 20)..(1 << 20)).contains(&c) => Some((y, c)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        for x in &t.insts {
+            let aref_idx = match x.op {
+                Op::ARef { t: tb, idx } if t.ty(tb) == IrType::Ptr => Some(idx),
+                _ => None,
+            };
+            for o in x.operands() {
+                if Some(o) != aref_idx {
+                    fusable[o.index()] = None;
+                }
+            }
+        }
+        for s in &t.snapshots {
+            for e in &s.entries {
+                fusable[exit_need_raw(t, &deferred, &deferred_add, e.value).index()] = None;
+                fusable[e.value.index()] = None;
+            }
+        }
+        for v in sink_vals_all(t) {
+            fusable[exit_need_raw(t, &deferred, &deferred_add, v).index()] = None;
+            fusable[v.index()] = None;
+        }
+        if crate::trace_flag!("LUAU_TRACE_NOAREFFUSE") {
+            fusable.iter_mut().for_each(|f| *f = None);
+        }
+        fusable
+    };
     let exit_need = |v: Ref| -> Ref {
         match t.insts[v.index()].op {
             Op::I32ToNum(x) if deferred[v.index()] => match t.insts[x.index()].op {
@@ -231,6 +273,11 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     last[i] = phi_block_end;
                 }
                 used[i] = true;
+            }
+            Op::ARef { t: tb, idx } if fused_add[idx.index()].is_some() => {
+                // (the fused add's operand is read here instead)
+                touch(tb, i, &mut last, &mut used);
+                touch(fused_add[idx.index()].unwrap().0, i, &mut last, &mut used);
             }
             _ => {
                 for o in inst.operands() {
@@ -345,6 +392,10 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         if inst.is_const() && !used[i] {
             continue;
         }
+        // (added into the addresses that read it: no value of its own)
+        if fused_add[i].is_some() {
+            continue;
+        }
         let Some(fp) = needs_reg(inst.ty) else { continue };
         let end = end_of(i, &last, &used);
         if let Some(h) = forced[i] {
@@ -372,7 +423,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
         }
         if loop_at != usize::MAX && i < loop_at && end == END && !body_operand[i] && !inst.is_const() {
-            if let Some(k) = (spill_base..SPILL_SLOTS).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < i)) {
+            if let Some(k) = (spill_base..SPILL_SLOTS - 1).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < i)) {
                 slot_busy[k] = true;
                 home[i] = Home::S(k as u8);
                 continue;
@@ -393,7 +444,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let same = |w: &usize| matches!((home[*w], fp), (Home::F(_), true) | (Home::G(_), false)) && forced[*w].is_none();
                 let victim = active.iter().copied().filter(same).max_by_key(|&w| end_of(w, &last, &used));
                 let mut take_slot = |from: usize| -> Result<Home, String> {
-                    let k = (spill_base..SPILL_SLOTS).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < from)).ok_or("out of spill slots")?;
+                    let k = (spill_base..SPILL_SLOTS - 1).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < from)).ok_or("out of spill slots")?;
                     slot_busy[k] = true;
                     Ok(Home::S(k as u8))
                 };
@@ -434,7 +485,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         body_entry_ok = true;
         for v in 0..loop_at {
             if used[v] && last[v] == END && matches!(home[v], Home::G(_) | Home::F(_)) {
-                if reserved >= SPILL_SLOTS {
+                if reserved >= SPILL_SLOTS - 1 {
                     body_entry_ok = false;
                     break;
                 }
@@ -604,6 +655,16 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             if let Op::TSet { v, .. } | Op::UStore { v, .. } = inst.op {
                 ops.retain(|&o| o != v);
             }
+            // (a fused add: its operand is what is read)
+            if let Op::ARef { idx, .. } = inst.op {
+                if let Some((y, _)) = fused_add[idx.index()] {
+                    for o in ops.iter_mut() {
+                        if *o == idx {
+                            *o = y;
+                        }
+                    }
+                }
+            }
             for o in ops {
                 if over.iter().any(|&(v, _)| v == o.index()) {
                     continue;
@@ -692,7 +753,6 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 if let Home::F(d) = dst {
                     // (cleared first: cvtsi2sd keeps the register's upper
                     // half, a dependency on its last value)
-                    a.xorps(d, d);
                     a.cvtsi2sd64(d, g(*x)?);
                     scale_down(&mut a, d, *s);
                 }
@@ -1736,8 +1796,6 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
             Op::I32ToNum(x) => {
                 if let Home::F(d) = dst {
-                    // (cleared first: see I64ToNum)
-                    a.xorps(d, d);
                     a.cvtsi2sd(d, g(*x)?);
                 }
             }
@@ -1746,10 +1804,15 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 if let Home::G(d) = dst {
                     let (v, k) = if imm_only[y.index()] { (*x, *y) } else { (*y, *x) };
                     let Op::KI32(c) = t.inst(k).op else { return Err("immediate of a non-constant".into()) };
-                    if d != g(v)? {
-                        a.mov_rr32(d, g(v)?);
+                    if d != g(v)? && matches!(inst.op, Op::AddI32(..)) {
+                        // (one instruction instead of mov + add)
+                        a.lea32(d, g(v)?, c);
+                    } else {
+                        if d != g(v)? {
+                            a.mov_rr32(d, g(v)?);
+                        }
+                        a.alu32_ri(if matches!(inst.op, Op::AndI32(..)) { 4 } else { 0 }, d, c);
                     }
-                    a.alu32_ri(if matches!(inst.op, Op::AndI32(..)) { 4 } else { 0 }, d, c);
                 }
             }
             Op::AndI32(x, y) => {
@@ -1781,14 +1844,31 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     a.load32(d, g(*tb)?, OFF_T_SIZEARRAY);
                 }
             }
+            Op::ARef { t: tb, idx } if fused_add[idx.index()].is_some() => {
+                // tb + (y + c) * 16, the add fused in: 2y, then tb + 2y * 8
+                // + 16c (a 32-bit lea first: zero-extended, like mov r32)
+                if let Home::G(d) = dst {
+                    let (y, c) = fused_add[idx.index()].unwrap();
+                    let (tb, y) = (g(*tb)?, g(y)?);
+                    if d != tb {
+                        a.lea_sib(d, y, y, 0, 0, false);
+                        a.lea_sib(d, tb, d, 3, c * 16, true);
+                    } else {
+                        a.lea_sib(R::Rax, y, y, 0, 0, false);
+                        a.lea_sib(d, tb, R::Rax, 3, c * 16, true);
+                    }
+                }
+            }
             Op::ARef { t: tb, idx } => {
                 if let Home::G(d) = dst {
                     let is_base = t.ty(*tb) == IrType::Ptr;
                     let (tb, idx) = (g(*tb)?, g(*idx)?);
                     if is_base && d != tb {
-                        a.mov_rr32(d, idx);
-                        a.shl_ri(d, 4);
-                        a.add_rr(d, tb);
+                        // d = tb + idx * 16 as two leas: the first is a
+                        // 32-bit one (zero-extends like mov r32; array
+                        // indexes are below 2^31, so 2 * idx fits)
+                        a.lea_sib(d, idx, idx, 0, 0, false);
+                        a.lea_sib(d, tb, d, 3, 0, true);
                     } else {
                         a.mov_rr32(R::Rax, idx);
                         a.shl_ri(R::Rax, 4);
@@ -1983,14 +2063,6 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         }
     } else {
         // back edge: interrupt check, PHIs take their back values, loop
-        a.load(R::Rax, R::R12, OFF_GLOBAL);
-        a.cmp64_mi(R::Rax, OFF_INTERRUPT, 0);
-        a.jcc(Cond::NE, interrupt_stub);
-        if allocates {
-            a.load(R::Rcx, R::Rax, OFF_TOTALBYTES);
-            a.cmp_rm(R::Rcx, R::Rax, OFF_GCTHRESHOLD);
-            a.jcc(Cond::AE, interrupt_stub);
-        }
         let moves: Vec<(Home, Home)> = t
             .insts
             .iter()
@@ -1999,9 +2071,25 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 Op::Phi { back, .. } => Some((home[j], home[back.index()])),
                 _ => None,
             })
+            .filter(|(d, s)| d != s)
             .collect();
-        parallel_move(&mut a, &moves)?;
-        a.jmp(loop_top);
+        a.load(R::Rax, R::R12, OFF_GLOBAL);
+        if allocates {
+            a.load(R::Rcx, R::Rax, OFF_TOTALBYTES);
+            a.cmp_rm(R::Rcx, R::Rax, OFF_GCTHRESHOLD);
+            a.jcc(Cond::AE, interrupt_stub);
+        }
+        a.cmp64_mi(R::Rax, OFF_INTERRUPT, 0);
+        if moves.is_empty() {
+            // (the interrupt test is the loop's backward branch: no
+            // unconditional jump per iteration)
+            a.jcc(Cond::E, loop_top);
+            a.jmp(interrupt_stub);
+        } else {
+            a.jcc(Cond::NE, interrupt_stub);
+            parallel_move(&mut a, &moves)?;
+            a.jmp(loop_top);
+        }
     }
 
     let body_entry = if body_entry_ok {
@@ -2121,8 +2209,123 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     a.bind(left_vm);
     a.mov_ri(R::Rax, crate::jit::trace::EXIT_LEFT_VM as u64);
     a.jmp(exit);
+    // Exits share their stores. An exit stores its slots in two parts: the
+    // values not in registers, then (after its link cell check: a side trace
+    // attached there stores the rest itself, see `jit::takeover`) those in
+    // registers; without the split, everything before the check. For each
+    // part, an exit whose entries include all of an earlier exit's (same
+    // slots, same values) stores just the others and then runs the earlier
+    // exit's stores (its tail). The first parts' chains end jumping back
+    // through r11 (the exit's own link check), the second parts' at one
+    // block returning the exit's code (its number waits in EXIT_SLOT).
+    // Without this every exit of a long trace re-stores everything before it.
+    let nsnap = t.snapshots.len();
+    let chain_off = crate::trace_flag!("LUAU_TRACE_NOCHAIN");
+    let in_reg_of = |e: &crate::jit::snapshots::SnapEntry| -> bool {
+        let ty = t.ty(e.value);
+        ty.tag().is_some()
+            && match home.get(e.value.index()) {
+                Some(Home::F(_)) => ty == IrType::Number,
+                Some(Home::G(_)) => needs_reg(ty) == Some(false),
+                _ => false,
+            }
+    };
+    // per exit: chained (no sunk tables), split, entries of each part
+    let mut chain_split: Vec<Option<bool>> = vec![None; nsnap];
+    let mut parts: Vec<[Vec<(u16, u32)>; 2]> = vec![[Vec::new(), Vec::new()]; nsnap];
+    for k in 0..nsnap {
+        let sn = &t.snapshots[k];
+        let sinks_here = t.sinks.iter().any(|sk| sk.states.iter().any(|st| st.snap == k as u32)) || sn.entries.iter().any(|e| matches!(t.inst(e.value).op, Op::Sunk));
+        if chain_off || sinks_here {
+            continue;
+        }
+        let split = t.link_table != 0 && crate::jit::takeover();
+        chain_split[k] = Some(split);
+        for e in &sn.entries {
+            let part = (split && in_reg_of(e)) as usize;
+            parts[k][part].push((e.slot, e.value.0));
+        }
+        parts[k][0].sort_unstable();
+        parts[k][1].sort_unstable();
+    }
+    let subset = |a: &[(u16, u32)], b: &[(u16, u32)]| -> bool {
+        let mut j = 0;
+        for x in a {
+            while j < b.len() && b[j] < *x {
+                j += 1;
+            }
+            if j == b.len() || b[j] != *x {
+                return false;
+            }
+        }
+        true
+    };
+    let mut parent: Vec<[Option<usize>; 2]> = vec![[None, None]; nsnap];
+    for k in 0..nsnap {
+        let Some(sp) = chain_split[k] else { continue };
+        for part in 0..2 {
+            let mut best: Option<usize> = None;
+            // (a snapshot usually extends one of the last few)
+            for j in (k.saturating_sub(4)..k).rev() {
+                if chain_split[j] == Some(sp) && !parts[j][part].is_empty() && parts[j][part].len() <= parts[k][part].len() && subset(&parts[j][part], &parts[k][part]) && best.is_none_or(|b| parts[j][part].len() > parts[b][part].len()) {
+                    best = Some(j);
+                }
+            }
+            parent[k][part] = best;
+        }
+    }
+    let seg: Vec<[crate::codegen::asm::Label; 2]> = (0..nsnap).map(|_| [a.label(), a.label()]).collect();
+    let final_code = a.label();
+    let mut any_chained = false;
     for (k, sn) in snaps.iter().enumerate() {
         a.bind(stubs[k]);
+        if k < nsnap && chain_split[k].is_some() {
+            any_chained = true;
+            let own = |part: usize| -> Vec<crate::jit::snapshots::SnapEntry> {
+                let split = chain_split[k] == Some(true);
+                sn.entries
+                    .iter()
+                    .filter(|e| ((split && in_reg_of(e)) as usize) == part)
+                    .filter(|e| parent[k][part].is_none_or(|p| parts[p][part].binary_search(&(e.slot, e.value.0)).is_err()))
+                    .cloned()
+                    .collect()
+            };
+            let mid = a.label();
+            let own0 = own(0);
+            if own0.is_empty() && parent[k][0].is_none() {
+                // (nothing stored before the link check: straight there -
+                // the hot path of an exit continued by a side trace)
+                a.bind(seg[k][0]);
+            } else {
+                a.lea_label(R::R11, mid);
+                a.bind(seg[k][0]);
+                store_entries(&mut a, &home, t, &own0)?;
+                match parent[k][0] {
+                    Some(p) => a.jmp(seg[p][0]),
+                    None => a.jmp_r(R::R11),
+                }
+            }
+            a.bind(mid);
+            if t.link_table != 0 {
+                let none = a.label();
+                a.mov_ri64(R::Rax, (t.link_table + k * 8) as u64);
+                a.load(R::Rax, R::Rax, 0);
+                a.test_rr(R::Rax, R::Rax);
+                a.jcc(Cond::E, none);
+                a.jmp_r(R::Rax);
+                a.bind(none);
+            }
+            // (the exit's number, for the final block: only once no side
+            // trace took over)
+            a.store64_i(R::Rsp, spill_off(EXIT_SLOT), k as i32);
+            a.bind(seg[k][1]);
+            store_entries(&mut a, &home, t, &own(1))?;
+            match parent[k][1] {
+                Some(p) => a.jmp(seg[p][1]),
+                None => a.jmp(final_code),
+            }
+            continue;
+        }
         // (the interrupt exit stores the loop-close snapshot)
         let sid = if k == t.snapshots.len() { back_snap.0 } else { k as u32 };
         materialize(&mut a, &home, t, sid, sn)?;
@@ -2171,6 +2374,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
             a.mov_ri(R::Rax, (tag | k as u32) as u64);
         }
+        a.jmp(exit);
+    }
+    if any_chained {
+        a.bind(final_code);
+        a.load(R::Rax, R::Rsp, spill_off(EXIT_SLOT));
+        a.alu32_ri(1, R::Rax, tag as i32);
         a.jmp(exit);
     }
     a.bind(exit);
@@ -3135,4 +3344,32 @@ fn scale_down(a: &mut Asm, x: X, shift: u8) {
         a.movq_xr(X(1), R::Rcx);
         a.mulsd(x, X(1));
     }
+}
+
+/// `exit_need` outside the compile function (for analyses before it is
+/// built): the value an exit needs to rebuild `v`.
+fn exit_need_raw(t: &Trace, deferred: &[bool], deferred_add: &[bool], v: Ref) -> Ref {
+    match t.insts[v.index()].op {
+        Op::I32ToNum(x) if deferred[v.index()] => match t.insts[x.index()].op {
+            Op::AddI32(y, _) if deferred_add[x.index()] => y,
+            _ => x,
+        },
+        Op::I64ToNum(x, _) if deferred[v.index()] => x,
+        _ => v,
+    }
+}
+
+/// Every value sunk tables' exit states read.
+fn sink_vals_all(t: &Trace) -> Vec<Ref> {
+    let mut v = Vec::new();
+    for sk in &t.sinks {
+        for st in &sk.states {
+            v.extend(st.fields.iter().map(|f| f.1));
+            v.extend(st.meta);
+        }
+        if let Some((x, e)) = sk.entry {
+            v.extend([x, e]);
+        }
+    }
+    v
 }

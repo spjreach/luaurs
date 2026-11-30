@@ -6,7 +6,7 @@
 use super::super::ir::instruction::{Cmp, Inst, Op, Ref};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
-use std::collections::HashSet;
+use luau_common::fasthash::HashSet;
 
 /// Follow a chain of replacements to the current definition.
 pub fn resolve(map: &[Ref], mut r: Ref) -> Ref {
@@ -17,7 +17,7 @@ pub fn resolve(map: &[Ref], mut r: Ref) -> Ref {
 }
 
 pub fn op_operands(op: &Op) -> Vec<Ref> {
-    Inst { op: op.clone(), ty: IrType::Nil }.operands()
+    Inst { op: op.clone(), ty: IrType::Nil }.operands().to_vec()
 }
 
 pub fn identity(t: &Trace) -> Vec<Ref> {
@@ -173,7 +173,7 @@ pub fn used_refs(t: &Trace) -> Vec<bool> {
 /// Refs used as the `back` operand of a `Phi`.  They must stay in the loop
 /// body; lowering one to a pre-loop value would fail `validate`.
 pub fn phi_back_refs(t: &Trace) -> HashSet<Ref> {
-    let mut refs = HashSet::new();
+    let mut refs = HashSet::default();
     for inst in &t.insts {
         if let Op::Phi { back, .. } = inst.op {
             refs.insert(back);

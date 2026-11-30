@@ -22,7 +22,7 @@ use super::super::ir::types::IrType;
 use super::super::trace::Trace;
 use super::util::{identity, phi_back_refs, resolve, rewrite};
 use luau_common::bytecode::BuiltinFunction as B;
-use std::collections::HashMap;
+use luau_common::fasthash::HashMap;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -48,7 +48,7 @@ pub fn run(t: &mut Trace) -> bool {
     let backs = phi_back_refs(t);
     let loop_at = t.loop_ref.map(|r| r.index());
     let mut map = identity(t);
-    let mut seen: HashMap<(u8, u8, u32, u32, u64), (Ref, Kind)> = HashMap::new();
+    let mut seen: HashMap<(u8, u8, u32, u32, u64), (Ref, Kind)> = HashMap::default();
     let mut changed = false;
     for i in 0..t.insts.len() {
         let op = t.insts[i].op.clone();

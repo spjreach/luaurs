@@ -17,7 +17,7 @@ use super::super::ir::instruction::{Cmp, Inst, Op, Ref, SnapId};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
 use super::hoist_consts::move_before_loop;
-use std::collections::HashSet;
+use luau_common::fasthash::HashSet;
 
 pub fn run(t: &mut Trace) -> bool {
     let Some(loop_ref) = t.loop_ref else { return false };
@@ -63,7 +63,7 @@ pub fn run(t: &mut Trace) -> bool {
         }
     }
     // the checked conversions that can go, and the loads their proofs use
-    let mut need: HashSet<usize> = HashSet::new();
+    let mut need: HashSet<usize> = HashSet::default();
     let mut changed = false;
     for i in 0..n {
         let Op::NumToI32 { a, .. } = t.insts[i].op else { continue };
@@ -71,7 +71,7 @@ pub fn run(t: &mut Trace) -> bool {
             continue;
         }
         let mut stack = vec![a.index()];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         while let Some(v) = stack.pop() {
             if !seen.insert(v) {
                 continue;
@@ -499,7 +499,7 @@ fn accumulator(t: &Trace, p: usize, pre: Ref, back: Ref, l: usize) -> Option<(Ve
         return None;
     }
     // the scale the sum is carried at (products add their operands')
-    let m = scale_of(t, back, p, 0, &mut std::collections::HashMap::new())?;
+    let m = scale_of(t, back, p, 0, &mut luau_common::fasthash::HashMap::default())?;
     if m > 10 {
         return None;
     }
@@ -590,7 +590,7 @@ fn const_scale(c: f64) -> Option<u32> {
 /// The scale `v` is carried at as an integer (`v * 2^scale`): constants
 /// their own, the counter 0, the PHI `pm` (given; 0 to find the others'
 /// maximum), sums the larger of their operands', products the sum.
-fn scale_of(t: &Trace, v: Ref, p: usize, pm: u32, memo: &mut std::collections::HashMap<usize, u32>) -> Option<u32> {
+fn scale_of(t: &Trace, v: Ref, p: usize, pm: u32, memo: &mut luau_common::fasthash::HashMap<usize, u32>) -> Option<u32> {
     if v.index() == p {
         return Some(pm);
     }
@@ -615,7 +615,7 @@ fn scale_of(t: &Trace, v: Ref, p: usize, pm: u32, memo: &mut std::collections::H
 #[allow(clippy::too_many_arguments)]
 /// `m`: the scale the PHI is carried at (see `scale_of`).
 fn convert_mod_phi(t: &mut Trace, p: usize, pre: Ref, back: Ref, e: Ref, c: Option<i64>, m: u32, pre_guards: Vec<usize>, nodes: &[usize]) {
-    use std::collections::HashMap;
+    use luau_common::fasthash::HashMap;
     let l = t.loop_ref.unwrap().index();
     // (the instructions before this conversion: the guards were just added)
     let n = t.insts.len() - pre_guards.len();
@@ -640,10 +640,10 @@ fn convert_mod_phi(t: &mut Trace, p: usize, pre: Ref, back: Ref, e: Ref, c: Opti
     pre_new.push(x0);
     let xp = push(t, Op::Phi { pre: Ref(x0 as u32), back: Ref(x0 as u32) }, IrType::I64);
     // new instructions placed after an original one
-    let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut after: HashMap<usize, Vec<usize>> = HashMap::default();
     // each value as an integer: (its I64, its scale - the I64 is the
     // value times 2^scale)
-    let mut int_of: HashMap<usize, (Ref, u32)> = HashMap::new();
+    let mut int_of: HashMap<usize, (Ref, u32)> = HashMap::default();
     int_of.insert(p, (Ref(xp as u32), m));
     let operand = |t: &mut Trace, v: Ref, int_of: &HashMap<usize, (Ref, u32)>, pre_new: &mut Vec<usize>| -> (Ref, u32) {
         if let Some(&r) = int_of.get(&v.index()) {

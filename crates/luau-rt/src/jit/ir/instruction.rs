@@ -315,10 +315,91 @@ pub struct Inst {
     pub ty: IrType,
 }
 
+/// An instruction's operands, without a heap allocation (at most 9: a
+/// closure and its 8 captures).
+#[derive(Clone, Copy, Debug)]
+pub struct Operands {
+    buf: [Ref; 9],
+    len: u8,
+}
+
+impl Operands {
+    pub const EMPTY: Operands = Operands { buf: [Ref(0); 9], len: 0 };
+
+    #[inline]
+    pub fn from_slice(x: &[Ref]) -> Operands {
+        let mut o = Operands::EMPTY;
+        o.buf[..x.len()].copy_from_slice(x);
+        o.len = x.len() as u8;
+        o
+    }
+
+    #[inline]
+    pub fn extend_from_slice(&mut self, x: &[Ref]) {
+        let l = self.len as usize;
+        self.buf[l..l + x.len()].copy_from_slice(x);
+        self.len += x.len() as u8;
+    }
+
+    #[inline]
+    pub fn retain(&mut self, mut f: impl FnMut(&Ref) -> bool) {
+        let mut k = 0;
+        for i in 0..self.len as usize {
+            if f(&self.buf[i]) {
+                self.buf[k] = self.buf[i];
+                k += 1;
+            }
+        }
+        self.len = k as u8;
+    }
+
+    pub fn to_vec(&self) -> Vec<Ref> {
+        self[..].to_vec()
+    }
+}
+
+impl std::ops::Deref for Operands {
+    type Target = [Ref];
+    #[inline]
+    fn deref(&self) -> &[Ref] {
+        &self.buf[..self.len as usize]
+    }
+}
+
+impl std::ops::DerefMut for Operands {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Ref] {
+        &mut self.buf[..self.len as usize]
+    }
+}
+
+impl IntoIterator for Operands {
+    type Item = Ref;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Ref, 9>>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.buf.into_iter().take(self.len as usize)
+    }
+}
+
+impl<'a> IntoIterator for &'a Operands {
+    type Item = &'a Ref;
+    type IntoIter = std::slice::Iter<'a, Ref>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self[..].iter()
+    }
+}
+
 impl Inst {
     /// The values this instruction reads.
-    pub fn operands(&self) -> Vec<Ref> {
+    pub fn operands(&self) -> Operands {
         use Op::*;
+        // (no allocation: every pass asks for every instruction's operands)
+        macro_rules! vec {
+            () => { Operands::EMPTY };
+            ($($x:expr),+ $(,)?) => { Operands::from_slice(&[$($x),+]) };
+        }
         match &self.op {
             KNil | KBool(_) | KNum(_) | KInt(_) | KPtr(_) | KI32(_) | KI64(_) | SLoad { .. } | Loop | Nop => vec![],
             Guard { a, b, .. } => vec![*a, *b],
@@ -364,7 +445,7 @@ impl Inst {
             TLen { t } => vec![*t],
             SLen { s } => vec![*s],
             DupTable { tpl } => vec![*tpl],
-            Builtin { args, nargs, .. } => args[..*nargs as usize].to_vec(),
+            Builtin { args, nargs, .. } => Operands::from_slice(&args[..*nargs as usize]),
             HRef { t, k, .. } => vec![*t, *k],
             HSlot { t, .. } => vec![*t],
             ULoad { cl, .. } | ClEnv { cl } | GuardUvSlot { cl, .. } | UPtr { cl, .. } => vec![*cl],

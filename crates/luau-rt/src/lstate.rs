@@ -157,6 +157,10 @@ pub unsafe fn lua_newstate() -> *mut lua_State {
     (*g).gcgoal = LUAI_GCGOAL;
     (*g).gcstepmul = LUAI_GCSTEPMUL;
     (*g).gcstepsize = LUAI_GCSTEPSIZE << 10;
+    // TEMP experiment
+    if let Some(v) = std::env::var("XGOAL").ok().and_then(|v| v.parse().ok()) { (*g).gcgoal = v; }
+    if let Some(v) = std::env::var("XMUL").ok().and_then(|v| v.parse().ok()) { (*g).gcstepmul = v; }
+    if let Some(v) = std::env::var("XSIZE").ok().and_then(|v| v.parse::<i32>().ok()) { (*g).gcstepsize = v << 10; }
     (*g).registry = TValue::NIL;
     (*g).pseudotemp = TValue::NIL;
     (*g).lastprotoid = 1;

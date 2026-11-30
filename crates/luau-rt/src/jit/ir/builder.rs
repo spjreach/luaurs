@@ -10,7 +10,7 @@ use super::instruction::{Inst, Op, Ref, SnapId};
 use super::types::IrType;
 use crate::jit::snapshots::{SnapEntry, SnapFrame, Snapshot};
 use crate::jit::trace::Trace;
-use std::collections::HashMap;
+use luau_common::fasthash::HashMap;
 
 pub struct IrBuilder {
     pub trace: Trace,
@@ -60,7 +60,7 @@ impl IrBuilder {
             pc,
             slots: vec![None; nslots],
             dirty: vec![false; nslots],
-            consts: HashMap::new(),
+            consts: HashMap::default(),
             last_snap: None,
             writes: 0,
             off: 0,
