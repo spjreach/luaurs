@@ -152,8 +152,8 @@ pub fn timing() -> bool {
 }
 
 /// Nanoseconds spent: 0 recording, 1 optimizing, 2 generating code; 3
-/// traces compiled.
-pub static TIMES: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+/// traces compiled; 4 of the code generation: the exit stubs.
+pub static TIMES: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
 /// Adds the time since `t0` to `TIMES[which]` (when timing).
 pub fn add_time(which: usize, t0: Option<std::time::Instant>) {
@@ -174,10 +174,11 @@ impl Drop for TimeReport {
     fn drop(&mut self) {
         let g = |i: usize| TIMES[i].load(std::sync::atomic::Ordering::Relaxed);
         eprintln!(
-            "[TIME] record {:.2} ms, optimize {:.2} ms, codegen {:.2} ms, {} traces",
+            "[TIME] record {:.2} ms, optimize {:.2} ms, codegen {:.2} ms (exit stubs {:.2} ms), {} traces",
             g(0) as f64 / 1e6,
             g(1) as f64 / 1e6,
             g(2) as f64 / 1e6,
+            g(4) as f64 / 1e6,
             g(3)
         );
     }

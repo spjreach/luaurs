@@ -535,24 +535,25 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     // value alone is written
     let mut tag_known = vec![false; n];
     if !crate::trace_flag!("LUAU_TRACE_NOTAGELIDE") {
+        // (one forward pass: the pointers loaded as numbers since the last
+        // instruction that could change a slot's type)
+        let mut loaded: luau_common::fasthash::HashSet<u32> = luau_common::fasthash::HashSet::default();
         for (i, x) in t.insts.iter().enumerate() {
-            let Op::XStore { p, v } = x.op else { continue };
-            let ty = t.ty(v);
-            if ty != IrType::Number {
-                continue;
-            }
-            for j in (0..i).rev() {
-                match &t.insts[j].op {
-                    Op::XLoad { p: q, .. } if *q == p && t.insts[j].ty == ty => {
+            match &x.op {
+                Op::XStore { p, v } if t.ty(*v) == IrType::Number => {
+                    if loaded.contains(&p.0) {
                         tag_known[i] = true;
-                        break;
                     }
-                    Op::XStore { v: w, .. } if t.ty(*w) == ty => {}
-                    Op::XLoad { .. } | Op::SLoad { .. } | Op::Guard { .. } | Op::GuardTruthy { .. } | Op::GuardSame { .. } | Op::GuardDiff { .. } | Op::NumToI32 { .. } | Op::NumToI64 { .. } | Op::GuardPlainTable { .. } | Op::Nop => {}
-                    _ if t.insts[j].is_pure() => {}
-                    // (a PHI, the loop head, calls, other stores: no)
-                    _ => break,
                 }
+                Op::XLoad { p, .. } => {
+                    if x.ty == IrType::Number {
+                        loaded.insert(p.0);
+                    }
+                }
+                Op::SLoad { .. } | Op::Guard { .. } | Op::GuardTruthy { .. } | Op::GuardSame { .. } | Op::GuardDiff { .. } | Op::NumToI32 { .. } | Op::NumToI64 { .. } | Op::GuardPlainTable { .. } | Op::Nop => {}
+                _ if x.is_pure() => {}
+                // (a PHI, the loop head, calls, other stores: no)
+                _ => loaded.clear(),
             }
         }
     }
@@ -2257,6 +2258,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     };
 
     // exit stubs: write the snapshot's slots back, return its index
+    let t_stubs = crate::jit::debug::now();
     // exit codes: (tag << 16) | snapshot; the high bit: interrupted at the
     // loop header
     let mut snaps: Vec<&Snapshot> = t.snapshots.iter().collect();
@@ -2445,6 +2447,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         a.alu32_ri(1, R::Rax, tag as i32);
         a.jmp(exit);
     }
+    crate::jit::debug::add_time(4, t_stubs);
     a.bind(exit);
     a.add_ri(R::Rsp, SPILL_BYTES);
     for &r in used_g.iter().rev() {
