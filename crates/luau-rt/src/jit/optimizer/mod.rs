@@ -84,30 +84,35 @@ fn check(t: &Trace, after: &str) -> Result<(), String> {
 
 pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     pass_time("(start)");
-    for round in 0..5 {
-        let mut changed = false;
-        if crate::trace_flag!("LUAU_TRACE_ROUNDS") {
-            eprintln!("[ROUND] {}", round);
+    // The passes in a fixed cycle until a whole cycle changes nothing (at
+    // most 5 cycles). A pass that changed nothing on this trace changes
+    // nothing on it again, so the cycle stops as soon as every pass has run
+    // once on the current trace without a change - mid-cycle, not after one
+    // more full cycle (the run sequence is a prefix of the full-cycle
+    // version's, and what it skips would change nothing).
+    const PASSES: [(fn(&mut Trace) -> bool, &str); 8] = [
+        (constant_folding::run, "constant_folding"),
+        (copy_propagation::run, "copy_propagation"),
+        (strength::run, "strength"),
+        (cse::run, "cse"),
+        (redundant::run, "redundant"),
+        (forwarding::run, "forwarding"),
+        (dce::run, "dce"),
+        (licm::run, "licm"),
+    ];
+    let mut quiet = 0;
+    for k in 0..5 * PASSES.len() {
+        let (pass, name) = PASSES[k % PASSES.len()];
+        if k % PASSES.len() == 0 && crate::trace_flag!("LUAU_TRACE_ROUNDS") {
+            eprintln!("[ROUND] {}", k / PASSES.len());
         }
-
-        changed |= constant_folding::run(t);
-        check(t, "constant_folding")?;
-        changed |= copy_propagation::run(t);
-        check(t, "copy_propagation")?;
-        changed |= strength::run(t);
-        check(t, "strength")?;
-        changed |= cse::run(t);
-        check(t, "cse")?;
-        changed |= redundant::run(t);
-        check(t, "redundant")?;
-        changed |= forwarding::run(t);
-        check(t, "forwarding")?;
-        changed |= dce::run(t);
-        check(t, "dce")?;
-        changed |= licm::run(t);
-        check(t, "licm")?;
-
-        if !changed {
+        if pass(t) {
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+        check(t, name)?;
+        if quiet == PASSES.len() {
             break;
         }
     }

@@ -77,6 +77,11 @@ const SPILL_BYTES: i32 = SPILL_SLOTS as i32 * 16;
 /// the last spill slot: never allocated; chained exit stubs keep the
 /// exit's number there (see the exit stubs)
 const EXIT_SLOT: u8 = (SPILL_SLOTS - 1) as u8;
+/// spill slots never allocated below EXIT_SLOT: the shared exit path saves
+/// the registers there (16 general + 16 xmm, 8 bytes each)
+const REG_BLOCK: u8 = (SPILL_SLOTS - 17) as u8;
+/// the first spill slot not handed out
+const SPILL_LIMIT: usize = SPILL_SLOTS - 17;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Home {
@@ -423,7 +428,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
         }
         if loop_at != usize::MAX && i < loop_at && end == END && !body_operand[i] && !inst.is_const() {
-            if let Some(k) = (spill_base..SPILL_SLOTS - 1).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < i)) {
+            if let Some(k) = (spill_base..SPILL_LIMIT).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < i)) {
                 slot_busy[k] = true;
                 home[i] = Home::S(k as u8);
                 continue;
@@ -444,7 +449,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let same = |w: &usize| matches!((home[*w], fp), (Home::F(_), true) | (Home::G(_), false)) && forced[*w].is_none();
                 let victim = active.iter().copied().filter(same).max_by_key(|&w| end_of(w, &last, &used));
                 let mut take_slot = |from: usize| -> Result<Home, String> {
-                    let k = (spill_base..SPILL_SLOTS - 1).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < from)).ok_or("out of spill slots")?;
+                    let k = (spill_base..SPILL_LIMIT).find(|&k| !slot_busy[k] && slot_until[k].is_none_or(|u| u < from)).ok_or("out of spill slots")?;
                     slot_busy[k] = true;
                     Ok(Home::S(k as u8))
                 };
@@ -485,7 +490,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         body_entry_ok = true;
         for v in 0..loop_at {
             if used[v] && last[v] == END && matches!(home[v], Home::G(_) | Home::F(_)) {
-                if reserved >= SPILL_SLOTS - 1 {
+                if reserved >= SPILL_LIMIT {
                     body_entry_ok = false;
                     break;
                 }
@@ -2341,6 +2346,11 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     }
     let seg: Vec<[crate::codegen::asm::Label; 2]> = (0..nsnap).map(|_| [a.label(), a.label()]).collect();
     let final_code = a.label();
+    // (LUAU_TRACE_NOSHAREDEXIT: every exit stores its register values with
+    // its own code)
+    let shared_exit = !crate::trace_flag!("LUAU_TRACE_NOSHAREDEXIT");
+    let shared_regs = a.label();
+    let mut reg_tables: Vec<Vec<RegEntry>> = vec![Vec::new(); nsnap];
     let mut any_chained = false;
     for (k, sn) in snaps.iter().enumerate() {
         a.bind(stubs[k]);
@@ -2384,6 +2394,29 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             // trace took over)
             a.store64_i(R::Rsp, spill_off(EXIT_SLOT), k as i32);
             a.bind(seg[k][1]);
+            if shared_exit && chain_split[k] == Some(true) {
+                // the values in registers: stored by the shared block from
+                // this exit's table (no code of its own)
+                let mut ents: Vec<RegEntry> = Vec::new();
+                for e in sn.entries.iter().filter(|e| in_reg_of(e)) {
+                    let ty = t.ty(e.value);
+                    let tag = ty.tag().ok_or("store of a non-Lua value")?;
+                    let extra = if ty == IrType::LightUserdata { LU_TAG_ITERATOR as u32 as u64 } else { 0 };
+                    let (kind, reg) = match home[e.value.index()] {
+                        Home::G(r) => (0u8, r as u8),
+                        Home::F(x) => (1u8, x.0),
+                        _ => return Err("register entry without a register".into()),
+                    };
+                    ents.push(RegEntry { slot: e.slot, kind, reg, tagword: ((tag as u32 as u64) << 32) | extra });
+                }
+                if ents.is_empty() {
+                    a.jmp(final_code);
+                } else {
+                    reg_tables[k] = ents;
+                    a.jmp(shared_regs);
+                }
+                continue;
+            }
             store_entries(&mut a, &home, t, &own(1))?;
             match parent[k][1] {
                 Some(p) => a.jmp(seg[p][1]),
@@ -2440,6 +2473,22 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             a.mov_ri(R::Rax, (tag | k as u32) as u64);
         }
         a.jmp(exit);
+    }
+    if reg_tables.iter().any(|x| !x.is_empty()) {
+        // the shared exit path: the registers saved in REG_BLOCK, then the
+        // exit's table stores them (`helpers::store_regs`)
+        a.bind(shared_regs);
+        a.lea(R::R11, R::Rsp, spill_off(REG_BLOCK));
+        for &r in GPRS.iter() {
+            a.store(R::R11, r as i32 * 8, r);
+        }
+        for &x in XMMS.iter() {
+            a.movsd_store(R::R11, 128 + x as i32 * 8, X(x));
+        }
+        a.load(R::R10, R::Rsp, spill_off(EXIT_SLOT));
+        let tables = Box::leak(reg_tables.into_boxed_slice()) as *const [Vec<RegEntry>] as *const Vec<RegEntry> as u64;
+        call_out(&mut a, &[], helpers::store_regs as usize, &[Arg::G(R::R11), Arg::G(R::R10), Arg::G(R::R13), Arg::Imm(tables)]);
+        a.jmp(final_code);
     }
     if any_chained {
         a.bind(final_code);
@@ -3077,6 +3126,18 @@ mod helpers {
         }
     }
 
+    /// The shared exit path: stores exit `k`'s values held in registers
+    /// (saved in `block`: 16 general registers, then 16 xmm low halves) into
+    /// their slots, as the per-exit code would.
+    pub unsafe extern "sysv64" fn store_regs(block: *const u64, k: u64, base: *mut TValue, tables: *const Vec<super::RegEntry>) {
+        for e in (*tables.add(k as usize)).iter() {
+            let v = *block.add(if e.kind == 0 { e.reg as usize } else { 16 + e.reg as usize });
+            let p = base.add(e.slot as usize) as *mut u8;
+            std::ptr::write_unaligned(p as *mut u64, v);
+            std::ptr::write_unaligned(p.add(super::OFF_TAGWORD as usize) as *mut u64, e.tagword);
+        }
+    }
+
     /// string.upper / lower / reverse (`kind` 0 / 1 / 2) of `s`, with a
     /// per-site cache (string, GC_EPOCH, result) like `num_tostring`'s.
     pub unsafe extern "sysv64" fn str_map(L: *mut lua_State, s: *mut TString, kind: u64, cache: *mut [[u64; 3]; 64]) -> *mut TString {
@@ -3410,6 +3471,18 @@ fn scale_down(a: &mut Asm, x: X, shift: u8) {
         a.movq_xr(X(1), R::Rcx);
         a.mulsd(x, X(1));
     }
+}
+
+/// One value of an exit kept in a register, for the shared exit path:
+/// stored to `slot` with its tag word.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct RegEntry {
+    slot: u16,
+    /// 0 general register, 1 xmm
+    kind: u8,
+    reg: u8,
+    tagword: u64,
 }
 
 /// `exit_need` outside the compile function (for analyses before it is
