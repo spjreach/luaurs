@@ -944,17 +944,25 @@ unsafe fn str_format(L: *mut lua_State) -> i32 {
             if arg > top {
                 luaL_error_owned(L, format!("missing argument #{}", arg));
             }
+            if c2 == b's' {
+                b.addlstring(luaL_checklstring(L, arg));
+                i += 1;
+                continue;
+            }
+            if matches!(c2, b'd' | b'i') {
+                let value = index2addr(L, arg);
+                if ttisnumber(value) {
+                    let n = nvalue(value);
+                    if n >= -9007199254740992.0 && n <= 9007199254740992.0 {
+                        crate::lnumutils::luai_int2str(&mut b.buf, n as i64);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
             let (specb, ci) = scanformat(L, fmt, i);
             let conv = fmt.get(ci).copied().unwrap_or(0);
             i = ci + 1;
-            // (plain %d / %s: straight into the buffer)
-            if specb.is_empty() && (conv == b'd' || conv == b'i') && lua_type(L, arg) == LUA_TNUMBER {
-                let n = lua_tonumber(L, arg);
-                if n >= -9007199254740992.0 && n <= 9007199254740992.0 {
-                    crate::lnumutils::luai_int2str(&mut b.buf, n as i64);
-                    continue;
-                }
-            }
             let sp = parse_spec(specb);
             match conv {
                 b'c' => {
@@ -992,15 +1000,14 @@ unsafe fn str_format(L: *mut lua_State) -> i32 {
                 b'q' => addquoted(L, &mut b, arg),
                 b's' => {
                     let s = luaL_checklstring(L, arg);
-                    if specb.is_empty() || (!specb.contains(&b'.') && s.len() >= 100) {
+                    if !specb.contains(&b'.') && s.len() >= 100 {
                         b.addlstring(&s);
                     } else {
                         // C `%s` stops at an embedded NUL
                         let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
-                        let mut tmp = Vec::new();
-                        fmt_str(&mut tmp, &sp, &s[..end]);
-                        tmp.truncate(511);
-                        b.addlstring(&tmp);
+                        let start = b.buf.len();
+                        fmt_str(&mut b.buf, &sp, &s[..end]);
+                        b.buf.truncate(start + 511);
                     }
                 }
                 b'*' => luaL_error(L, "'%*' does not take a form"),
