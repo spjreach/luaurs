@@ -3075,17 +3075,7 @@ impl Recorder {
     fn live_at_header(&self) -> Option<Vec<bool>> {
         #[cfg(all(target_arch = "x86_64", windows))]
         unsafe {
-            let p = self.proto;
-            let n = (*p).sizecode as usize;
-            let code = (*p).code;
-            let mut starts = vec![false; n];
-            let mut i = 0;
-            while i < n {
-                starts[i] = true;
-                i += op_len(op_of(*code.add(i)));
-            }
-            let live = crate::codegen::live::analyze(code, n, &starts, &[])?;
-            let m = live[self.start_pc as usize];
+            let m = super::liveness_of(self.proto, self.start_pc)?;
             Some((0..256).map(|r| crate::codegen::live::has(&m, r)).collect())
         }
         #[cfg(not(all(target_arch = "x86_64", windows)))]
@@ -3717,21 +3707,34 @@ impl Recorder {
 /// (recording then ends at the first step outside the header, which can't
 /// happen: the caller starts recording on a taken back edge).
 unsafe fn find_loop_end(p: *mut Proto, header: u32) -> u32 {
+    if !(*p).debuginsn.is_null() {
+        return all_loop_ends(p, header)
+            .into_iter()
+            .filter_map(|(target, end)| (target == header).then_some(end))
+            .last()
+            .unwrap_or(header);
+    }
+    super::loop_end_of(p, header, || all_loop_ends(p, 0))
+}
+
+/// Every back edge's target -> the last back edge to it (one scan).
+unsafe fn all_loop_ends(p: *mut Proto, start: u32) -> Vec<(u32, u32)> {
     let code = (*p).code;
     let n = (*p).sizecode as isize;
-    let mut last = header;
-    let mut pc: isize = header as isize;
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    let mut pc = start as isize;
     while pc < n {
         let insn = *code.offset(pc) as u32;
         let op = op_of(insn);
         if op == O::JumpBack as u8 || op == O::ForNLoop as u8 || op == O::ForGLoop as u8 {
-            if (pc + 1 + d_of(insn) as isize) as u32 == header {
-                last = pc as u32;
+            let target = pc + 1 + d_of(insn) as isize;
+            if (0..=pc).contains(&target) {
+                out.push((target as u32, pc as u32));
             }
         }
         pc += O::try_from(op).map(|o| get_op_length(o) as isize).unwrap_or(1);
     }
-    last
+    out
 }
 
 /// Alias class of a recorded pointer (see `optimizer::forwarding`): hash

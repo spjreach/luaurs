@@ -706,25 +706,42 @@ pub(super) fn carry_seen(p: *mut Proto, head: usize, r: usize) -> Option<u8> {
 }
 
 pub(super) fn carry_disabled(p: *mut Proto, head: usize) -> bool {
-    NOCARRY.lock().ok().and_then(|g| g.as_ref().and_then(|s| s.get(&(p as usize, head)).copied())).unwrap_or(0) >= CARRY_TRIES
+    NOCARRY
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref().map(|s| {
+                s.get(&(p as usize, head)).copied().unwrap_or(0) >= CARRY_TRIES || s.get(&(p as usize, usize::MAX)).copied().unwrap_or(0) >= MAX_RECOMPILES
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// An entry check of a loop with carried registers failed: recompile the
 /// function without carrying for that loop (no type feedback recorded).
 pub(super) unsafe extern "sysv64" fn on_carry_fail(p: *mut Proto, head: u64, L: *mut lua_State) {
+    if let Ok(mut g) = NOCARRY.lock() {
+        let m = g.get_or_insert_with(Default::default);
+        // (each failure recompiles the whole function: after
+        // MAX_RECOMPILES of them, no loop of it carries registers - a big
+        // function with many loops recompiled once per loop otherwise)
+        let total_key = (p as usize, usize::MAX);
+        if m.get(&total_key).copied().unwrap_or(0) >= MAX_RECOMPILES {
+            return;
+        }
+        let n = m.entry((p as usize, head as usize)).or_insert(0);
+        if *n >= CARRY_TRIES {
+            return;
+        }
+        *n += 1;
+        *m.entry(total_key).or_insert(0) += 1;
+    }
     // what the registers really hold: the next plan skips any that differ
     let base = (*L).base;
     let n = ((*(*L).ci).top.offset_from(base).max(0) as usize).min(256);
     let seen: Vec<u8> = (0..n).map(|r| (*base.add(r)).tt as u8).collect();
     if let Ok(mut g) = CARRY_SEEN.lock() {
         g.get_or_insert_with(Default::default).insert((p as usize, head as usize), seen);
-    }
-    if let Ok(mut g) = NOCARRY.lock() {
-        let n = g.get_or_insert_with(Default::default).entry((p as usize, head as usize)).or_insert(0);
-        if *n >= CARRY_TRIES {
-            return;
-        }
-        *n += 1;
     }
     let generic = (*p).exectarget & GENERIC_BIT != 0;
     if let Some(np) = build(p, generic, &bailed_of(p)) {
@@ -836,6 +853,16 @@ pub fn forget_feedback(p: *mut Proto) {
     if let Ok(mut g) = FEEDBACK.lock() {
         if let Some(m) = g.as_mut() {
             m.remove(&(p as usize));
+        }
+    }
+    if let Ok(mut g) = NOCARRY.lock() {
+        if let Some(m) = g.as_mut() {
+            m.retain(|&(proto, _), _| proto != p as usize);
+        }
+    }
+    if let Ok(mut g) = CARRY_SEEN.lock() {
+        if let Some(m) = g.as_mut() {
+            m.retain(|&(proto, _), _| proto != p as usize);
         }
     }
 }

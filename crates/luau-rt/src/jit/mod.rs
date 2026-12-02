@@ -35,6 +35,46 @@ pub mod recorder;
 
 use crate::lobject::{lua_State, Proto, StkId};
 use std::cell::{Cell, RefCell};
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Default)]
+struct ProtoAnalysis {
+    #[cfg(all(target_arch = "x86_64", windows))]
+    liveness: Option<Option<Vec<crate::codegen::live::Mask>>>,
+    loop_ends: Option<state::HashMap<u32, u32>>,
+}
+
+static PROTO_ANALYSIS: OnceLock<Mutex<state::HashMap<usize, ProtoAnalysis>>> = OnceLock::new();
+
+#[cfg(all(target_arch = "x86_64", windows))]
+unsafe fn liveness_of(p: *mut Proto, pc: u32) -> Option<crate::codegen::live::Mask> {
+    use luau_common::bytecode::{get_op_length, Opcode};
+
+    let analyze = || {
+        let n = (*p).sizecode as usize;
+        let code = (*p).code;
+        let mut starts = vec![false; n];
+        let mut i = 0;
+        while i < n {
+            starts[i] = true;
+            i += Opcode::try_from(*code.add(i) as u8).map_or(1, |op| get_op_length(op) as usize);
+        }
+        crate::codegen::live::analyze(code, n, &starts, &[])
+    };
+    // Debugging can replace opcodes in place after the first recording.
+    if !(*p).debuginsn.is_null() {
+        return analyze()?.get(pc as usize).copied();
+    }
+    let mut cache = PROTO_ANALYSIS.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    let live = cache.entry(p as usize).or_default().liveness.get_or_insert_with(analyze);
+    live.as_ref()?.get(pc as usize).copied()
+}
+
+fn loop_end_of(p: *mut Proto, header: u32, scan: impl FnOnce() -> Vec<(u32, u32)>) -> u32 {
+    let mut cache = PROTO_ANALYSIS.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    let ends = cache.entry(p as usize).or_default().loop_ends.get_or_insert_with(|| scan().into_iter().collect());
+    ends.get(&header).copied().unwrap_or(header)
+}
 
 thread_local! {
     static RECORDER: RefCell<Option<(recorder::Recorder, StkId)>> = const { RefCell::new(None) };
@@ -120,6 +160,9 @@ unsafe fn push_frames(L: *mut lua_State, base: StkId, sn: &snapshots::Snapshot) 
 
 /// Drops everything known about a freed function.
 pub fn forget_proto(p: *mut Proto) {
+    if let Some(cache) = PROTO_ANALYSIS.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&(p as usize));
+    }
     if !state::trace_enabled() {
         return;
     }

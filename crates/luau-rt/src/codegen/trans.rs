@@ -3403,6 +3403,13 @@ unsafe fn translate_pass(
 
     // L->top as left by a builtin expanded in the previous instruction
     let mut top_known: Option<usize> = None;
+    // pinned ranges by start; those around the current instruction (the
+    // scan of all pins per instruction was quadratic in big functions)
+    let mut pin_order: Vec<usize> = (0..tr.pins.len()).collect();
+    pin_order.sort_by_key(|&k| tr.pins[k].0);
+    let mut pin_next = 0usize;
+    let mut pin_active: Vec<usize> = Vec::new();
+    let mut pin_last = 0usize;
     let mut i = 0;
     while i < n {
         let insn = *code.add(i);
@@ -3495,7 +3502,17 @@ unsafe fn translate_pass(
             let live = tr.live[i];
             tr.st.release_dead(&live);
         }
-        for k in 0..tr.pins.len() {
+        if i < pin_last {
+            pin_next = 0;
+            pin_active.clear();
+        }
+        pin_last = i;
+        while pin_next < pin_order.len() && tr.pins[pin_order[pin_next]].0 <= i {
+            pin_active.push(pin_order[pin_next]);
+            pin_next += 1;
+        }
+        pin_active.retain(|&k| tr.pins[k].1 > i);
+        for &k in &pin_active {
             let (ps, pe, r) = tr.pins[k];
             if i >= ps && i < pe && tr.st.tag[r] == T_ANY {
                 tr.st.tag[r] = TNUM;
