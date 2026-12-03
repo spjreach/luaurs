@@ -1269,27 +1269,47 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let slow = a.label();
                 let done = a.label();
                 if !crate::trace_flag!("LUAU_TRACE_NOINLINECACHE") {
-                    a.movq_rx(R::Rax, xi);
-                    a.movq_rx(R::Rcx, xj);
-                    // rdx = key = ib ^ rotl(jb, 32)
-                    a.mov_rr(R::Rdx, R::Rcx);
-                    a.shift64_ri(0, R::Rdx, 32);
-                    a.alu64_rr(0x31, R::Rdx, R::Rax);
-                    // rax = (s ^ rotl(ib, 17) ^ rotl(jb, 41)) * K >> 57
-                    a.shift64_ri(0, R::Rax, 17);
-                    a.shift64_ri(0, R::Rcx, 41);
-                    a.alu64_rr(0x31, R::Rax, R::Rcx);
-                    a.alu64_rr(0x31, R::Rax, sr);
-                    a.mov_ri64(R::Rcx, 0x9E37_79B9_7F4A_7C15);
-                    a.imul64_rr(R::Rax, R::Rcx);
-                    a.shift64_ri(5, R::Rax, 57);
-                    a.shift64_ri(4, R::Rax, 5);
+                    let bound = |r: Ref| match t.inst(r).op {
+                        Op::KNum(n) => Some(crate::lvmexecute::d2i_trunc(n) as u32),
+                        _ => None,
+                    };
+                    let left = bound(*x).map(|i| i.rotate_left(1));
+                    let right = bound(*y);
+                    a.mov_rr(R::Rax, sr);
+                    a.shr_ri(R::Rax, 4);
+                    let constant_hash = left.unwrap_or(0) ^ right.unwrap_or(0);
+                    if constant_hash != 0 {
+                        a.alu32_ri(6, R::Rax, constant_hash as i32);
+                    }
+                    if left.is_none() {
+                        a.cvttsd2si_x(R::Rdx, xi);
+                        a.shift32_ri(0, R::Rdx, 1);
+                        a.alu32_rr(0x31, R::Rax, R::Rdx);
+                    }
+                    if right.is_none() {
+                        let r = if left.is_some() { R::Rdx } else { R::Rcx };
+                        a.cvttsd2si_x(r, xj);
+                        a.alu32_rr(0x31, R::Rax, r);
+                    }
+                    if left.is_none() && right.is_none() {
+                        a.shl_ri(R::Rcx, 32);
+                        a.alu64_rr(0x09, R::Rdx, R::Rcx);
+                    }
+                    a.and32_ri(R::Rax, 127);
+                    a.shl_ri(R::Rax, 5);
                     a.mov_ri64(R::Rcx, cache);
-                    a.alu64_rr(0x01, R::Rax, R::Rcx);
+                    a.add_rr(R::Rax, R::Rcx);
                     a.cmp_rm(sr, R::Rax, 0);
                     a.jcc(Cond::NE, slow);
-                    a.cmp_rm(R::Rdx, R::Rax, 8);
-                    a.jcc(Cond::NE, slow);
+                    match (left, right) {
+                        (None, None) => a.cmp_rm(R::Rdx, R::Rax, 8),
+                        (None, Some(_)) => a.cmp32_rm(R::Rdx, R::Rax, 8),
+                        (Some(_), None) => a.cmp32_rm(R::Rdx, R::Rax, 12),
+                        (Some(_), Some(_)) => {}
+                    }
+                    if left.is_none() || right.is_none() {
+                        a.jcc(Cond::NE, slow);
+                    }
                     a.mov_ri64(R::Rcx, &crate::lgc::GC_EPOCH as *const _ as u64);
                     a.load(R::Rcx, R::Rcx, 0);
                     a.cmp_rm(R::Rcx, R::Rax, 16);
@@ -3093,15 +3113,18 @@ mod helpers {
     }
 
     /// string.sub of a string and two numbers, as `lstrlib::str_sub`.
-    /// `cache`: (string, start | end << 32, GC_EPOCH, result), direct
+    /// `cache`: (string, rotl(start, 1) | end << 32, GC_EPOCH, result), direct
     /// mapped; an entry counts only in the epoch it was filled in (see
     /// `num_tostring`).
     pub unsafe extern "sysv64" fn str_sub(L: *mut lua_State, s: *mut TString, i: f64, j: f64, cache: *mut [[u64; 4]; 128]) -> *mut TString {
         let epoch = crate::lgc::GC_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
-        let (ib, jb) = (i.to_bits(), j.to_bits());
-        let h = ((s as u64 ^ ib.rotate_left(17) ^ jb.rotate_left(41)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
+        let i = crate::lvmexecute::d2i_trunc(i);
+        let j = crate::lvmexecute::d2i_trunc(j);
+        let left = (i as u32).rotate_left(1);
+        let right = j as u32;
+        let h = (((s as usize >> 4) as u32 ^ left ^ right) & 127) as usize;
         let e = &mut (*cache)[h];
-        let key = ib ^ jb.rotate_left(32);
+        let key = left as u64 | ((right as u64) << 32);
         if e[0] == s as u64 && e[1] == key && e[2] == epoch && e[3] != 0 {
             return e[3] as *mut TString;
         }
@@ -3110,15 +3133,15 @@ mod helpers {
         r
     }
 
-    unsafe fn str_sub_raw(L: *mut lua_State, s: *mut TString, i: f64, j: f64) -> *mut TString {
+    unsafe fn str_sub_raw(L: *mut lua_State, s: *mut TString, i: i32, j: i32) -> *mut TString {
         let bytes = crate::lobject::sbytes(s);
         let l = bytes.len();
         let rel = |pos: i32| -> i32 {
             let pos = if pos < 0 { pos + l as i32 + 1 } else { pos };
             if pos >= 0 { pos } else { 0 }
         };
-        let start = rel(crate::lvmexecute::d2i_trunc(i)).max(1);
-        let end = rel(crate::lvmexecute::d2i_trunc(j)).min(l as i32);
+        let start = rel(i).max(1);
+        let end = rel(j).min(l as i32);
         if start <= end {
             crate::lstring::luaS_newlstr(L, &bytes[start as usize - 1..end as usize])
         } else {
