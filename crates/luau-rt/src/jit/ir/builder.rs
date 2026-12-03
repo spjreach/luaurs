@@ -18,8 +18,8 @@ pub struct IrBuilder {
     pub pc: u32,
     /// slot -> current value (None: untouched, still in the VM stack)
     slots: Vec<Option<Ref>>,
-    /// slots written by the trace (snapshots must restore them)
-    dirty: Vec<bool>,
+    /// Bitset of slots written by the trace, in ascending slot order.
+    dirty: Vec<u64>,
     consts: HashMap<ConstKey, Ref>,
     /// the last snapshot, reused while nothing it covers changed
     last_snap: Option<(SnapId, u32, usize)>,
@@ -59,7 +59,7 @@ impl IrBuilder {
             trace,
             pc,
             slots: vec![None; nslots],
-            dirty: vec![false; nslots],
+            dirty: vec![0; nslots.div_ceil(64)],
             consts: HashMap::default(),
             last_snap: None,
             writes: 0,
@@ -156,7 +156,7 @@ impl IrBuilder {
         let s = self.off + slot;
         if s >= self.slots.len() {
             self.slots.resize(s + 1, None);
-            self.dirty.resize(s + 1, false);
+            self.dirty.resize(s / 64 + 1, 0);
         }
         s
     }
@@ -189,10 +189,8 @@ impl IrBuilder {
     /// function trace): nothing is known about the new frame's slots, and
     /// they are read where used (SReload).
     pub fn rebase(&mut self) {
-        for s in 0..self.slots.len() {
-            self.slots[s] = None;
-            self.dirty[s] = false;
-        }
+        self.slots.fill(None);
+        self.dirty.fill(0);
         self.known.clear();
         self.reload = true;
         self.top = None;
@@ -204,9 +202,10 @@ impl IrBuilder {
     pub fn pop_frame(&mut self) -> Option<SnapFrame> {
         let f = self.frames.pop()?;
         let from = f.func_slot();
-        for s in from..self.slots.len() {
-            self.slots[s] = None;
-            self.dirty[s] = false;
+        if from < self.slots.len() {
+            self.slots[from..].fill(None);
+            self.dirty[from / 64] &= (1u64 << (from % 64)) - 1;
+            self.dirty[from / 64 + 1..].fill(0);
         }
         self.off = self.frames.last().map_or(0, |g| g.base as usize);
         self.writes += 1;
@@ -216,7 +215,7 @@ impl IrBuilder {
     pub fn set_slot(&mut self, slot: usize, v: Ref) {
         let slot = self.abs(slot);
         self.slots[slot] = Some(v);
-        self.dirty[slot] = true;
+        self.dirty[slot / 64] |= 1u64 << (slot % 64);
         self.writes += 1;
     }
 
@@ -225,7 +224,7 @@ impl IrBuilder {
     pub fn forget_slot(&mut self, slot: usize) {
         let slot = self.abs(slot);
         self.slots[slot] = None;
-        self.dirty[slot] = false;
+        self.dirty[slot / 64] &= !(1u64 << (slot % 64));
         self.writes += 1;
     }
 
@@ -240,13 +239,9 @@ impl IrBuilder {
                 return id;
             }
         }
-        let entries = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|&(s, v)| v.is_some() && self.dirty[s])
-            .map(|(s, v)| SnapEntry { slot: s as u16, value: v.unwrap() })
-            .collect();
+        let count = self.dirty.iter().map(|word| word.count_ones() as usize).sum();
+        let mut entries = Vec::with_capacity(count);
+        entries.extend(self.dirty_slots().map(|slot| SnapEntry { slot: slot as u16, value: self.slots[slot].unwrap() }));
         let id = SnapId(self.trace.snapshots.len() as u32);
         self.trace.snapshots.push(Snapshot { pc: self.pc, entries, ref_limit: Ref(self.trace.insts.len() as u32), frames: self.frames.clone(), top: self.top, stack_current: self.reload });
         self.last_snap = Some((id, self.pc, self.writes));
@@ -265,6 +260,19 @@ impl IrBuilder {
     /// Slots written by the trace and their values (for loop closing: the
     /// loop-carried values).
     pub fn written(&self) -> Vec<(usize, Ref)> {
-        self.slots.iter().enumerate().filter(|&(s, v)| v.is_some() && self.dirty[s]).map(|(s, v)| (s, v.unwrap())).collect()
+        self.dirty_slots().map(|slot| (slot, self.slots[slot].unwrap())).collect()
+    }
+
+    fn dirty_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.dirty.iter().copied().enumerate().flat_map(|(word, mut bits)| {
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let slot = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                Some(slot)
+            })
+        })
     }
 }

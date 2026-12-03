@@ -3411,7 +3411,8 @@ impl Recorder {
     }
 
     fn close_with(&self, rec: &Trace, hoist: bool) -> R<(Trace, bool)> {
-        let written: BTreeMap<usize, Ref> = self.b.written().into_iter().collect();
+        // written() already yields unique slots in ascending order.
+        let written = self.b.written();
         let n = rec.insts.len();
 
         // which slots each recorded SLoad reads
@@ -3433,8 +3434,8 @@ impl Recorder {
         let live = self.live_at_header();
         let written_missing: Vec<(usize, Ref)> = written
             .iter()
-            .filter(|(s, _)| !loads.contains_key(s) && live.as_ref().is_none_or(|m| m[**s]))
-            .map(|(&s, &w)| (s, w))
+            .copied()
+            .filter(|(s, _)| !loads.contains_key(s) && live.as_ref().is_none_or(|m| m[*s]))
             .collect();
 
         let mut out = Trace::new(rec.id, rec.proto, rec.start_pc);
@@ -3478,10 +3479,10 @@ impl Recorder {
         // (recorded load, its pre-loop value, the stored value it gets back)
         let mut mem_phis: Vec<(usize, Ref, Ref)> = Vec::new();
         if hoist {
-            let carried: luau_common::fasthash::HashSet<Ref> = written.values().copied().collect();
+            let carried: luau_common::fasthash::HashSet<Ref> = written.iter().map(|&(_, value)| value).collect();
             let mut pre: Vec<Option<Ref>> = vec![None; n];
             for (&s, &ld) in &loads {
-                if !written.contains_key(&s) {
+                if written.binary_search_by_key(&s, |&(slot, _)| slot).is_err() {
                     pre[ld.index()] = map[ld.index()];
                 }
             }
@@ -3518,12 +3519,12 @@ impl Recorder {
             // else that may alias it), before that store in the iteration,
             // becomes a PHI of the value loaded before the loop and the
             // value the iteration stores
-            let stores: Vec<(usize, Ref, Ref)> = rec
+            let stores: Vec<_> = rec
                 .insts
                 .iter()
                 .enumerate()
                 .filter_map(|(j, x)| match x.op {
-                    Op::XStore { p, v } => Some((j, p, v)),
+                    Op::XStore { p, v } => Some((j, rec_mem(rec, p), rec_key(rec, p), v)),
                     _ => None,
                 })
                 .collect();
@@ -3534,21 +3535,34 @@ impl Recorder {
                     continue;
                 }
                 let m = rec_mem(rec, p);
-                let aliasing: Vec<&(usize, Ref, Ref)> = stores.iter().filter(|s| rec_may_alias(m, rec_mem(rec, s.1))).collect();
-                let same = |q: Ref| rec_key(rec, q).is_some() && rec_key(rec, q) == rec_key(rec, p);
-                if aliasing.is_empty() {
-                    let r = push(&mut out, Inst { op: Op::XLoad { p: pp, snap: entry }, ty: inst.ty });
-                    map[i] = Some(r);
-                    pre[i] = Some(r);
-                    any_hoisted = true;
-                } else if aliasing.iter().all(|s| same(s.1) && s.0 > i) {
-                    let v = aliasing.last().unwrap().2;
+                let key = rec_key(rec, p);
+                let mut last_alias = None;
+                let mut has_conflict = false;
+                for &(j, mem, store_key, value) in &stores {
+                    if !rec_may_alias(m, mem) {
+                        continue;
+                    }
+                    if store_key.is_none() || store_key != key || j <= i {
+                        has_conflict = true;
+                        break;
+                    }
+                    last_alias = Some(value);
+                }
+                if has_conflict {
+                    continue;
+                }
+                if let Some(v) = last_alias {
                     let v_in_body = pre[v.index()].is_none() || rec.inst(v).is_const();
                     if rec.ty(v) == inst.ty && v_in_body && !carried.contains(&Ref(i as u32)) {
                         let r = push(&mut out, Inst { op: Op::XLoad { p: pp, snap: entry }, ty: inst.ty });
                         mem_phis.push((i, r, v));
                         any_hoisted = true;
                     }
+                } else {
+                    let r = push(&mut out, Inst { op: Op::XLoad { p: pp, snap: entry }, ty: inst.ty });
+                    map[i] = Some(r);
+                    pre[i] = Some(r);
+                    any_hoisted = true;
                 }
             }
             // the body's HSlots use the hoisted operands
@@ -3565,7 +3579,7 @@ impl Recorder {
         let loop_ref = push(&mut out, Inst { op: Op::Loop, ty: IrType::Nil });
         // PHIs (their back operands are filled in after the body)
         let mut phis: Vec<(usize, Ref, Ref)> = Vec::new();
-        for (&s, &w) in written.iter() {
+        for &(s, w) in &written {
             let (pre, recorded_load) = match loads.get(&s) {
                 Some(&ld) => {
                     if rec.ty(ld) != rec.ty(w) {
@@ -3585,7 +3599,6 @@ impl Recorder {
             }
             phis.push((s, phi, w));
         }
-        let phi_of: HashMap<usize, Ref> = phis.iter().map(|&(s, p, _)| (s, p)).collect();
         let mut mphis: Vec<(Ref, Ref)> = Vec::new();
         for &(i, pre_v, v) in &mem_phis {
             let phi = push(&mut out, Inst { op: Op::Phi { pre: pre_v, back: pre_v }, ty: rec.inst(Ref(i as u32)).ty });
@@ -3594,7 +3607,7 @@ impl Recorder {
         }
 
         // body, with snapshots copied and completed
-        let mut snap_map: HashMap<u32, SnapId> = HashMap::default();
+        let mut snap_map = vec![None; rec.snapshots.len()];
         for (i, inst) in rec.insts.iter().enumerate() {
             if map[i].is_some() {
                 continue;
@@ -3608,10 +3621,10 @@ impl Recorder {
             }
             remap_operands(&mut op, &rm);
             if let Some(s) = inst.snapshot() {
-                let ns = *snap_map.entry(s.0).or_insert_with(|| {
+                let ns = *snap_map[s.0 as usize].get_or_insert_with(|| {
                     let old = &rec.snapshots[s.0 as usize];
                     // (by slot, the last entry of a slot winning, like a map)
-                    let mut entries: Vec<SnapEntry> = Vec::with_capacity(old.entries.len() + phi_of.len());
+                    let mut entries: Vec<SnapEntry> = Vec::with_capacity(old.entries.len() + phis.len());
                     entries.extend(old.entries.iter().map(|e| SnapEntry { slot: e.slot, value: rm(e.value) }));
                     if !entries.windows(2).all(|w| w[0].slot < w[1].slot) {
                         entries.reverse();
@@ -3623,9 +3636,14 @@ impl Recorder {
                     // unless a call of Lua code stored them all
                     if !old.stack_current {
                         let n0 = entries.len();
-                        for (&slot, &phi) in &phi_of {
-                            if entries[..n0].binary_search_by_key(&(slot as u16), |e| e.slot).is_err() {
-                                entries.push(SnapEntry { slot: slot as u16, value: phi });
+                        let mut existing = 0;
+                        for &(slot, phi, _) in &phis {
+                            let slot = slot as u16;
+                            while existing < n0 && entries[existing].slot < slot {
+                                existing += 1;
+                            }
+                            if existing == n0 || entries[existing].slot != slot {
+                                entries.push(SnapEntry { slot, value: phi });
                             }
                         }
                         if entries.len() > n0 {
@@ -3673,7 +3691,7 @@ impl Recorder {
         // interrupt can only happen after the whole body ran.
         let close_entries: Vec<SnapEntry> = written
             .iter()
-            .map(|(&slot, &w)| {
+            .map(|&(slot, w)| {
                 let v = map[w.index()].ok_or_else(|| AbortReason::Internal("loop-close slot value outside the body".into()))?;
                 Ok(SnapEntry { slot: slot as u16, value: v })
             })
