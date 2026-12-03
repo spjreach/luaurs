@@ -399,6 +399,24 @@ pub unsafe fn luaV_equalval(L: *mut lua_State, t1: *const TValue, t2: *const TVa
 /// operands it took (None: does not fit, nothing done).
 #[inline]
 unsafe fn concat_direct(L: *mut lua_State, top: StkId, total: i32) -> Option<i32> {
+    // A short prefix and one number fit in the number formatter's stack
+    // buffer. Write the digits after the prefix and intern the joined bytes.
+    if total == 2 && ttisstring(top.sub(2)) && ttisnumber(top.sub(1)) {
+        let prefix = sbytes(tsvalue(top.sub(2)));
+        if prefix.len() <= 32 {
+            let mut buf = NumBuf::new();
+            buf.extend_from_slice(prefix);
+            let number = nvalue(top.sub(1));
+            let integer = number as u32;
+            if integer as f64 == number && !number.is_sign_negative() {
+                luai_int2str(&mut buf, integer as i64);
+            } else {
+                luai_num2str(&mut buf, number);
+            }
+            setsvalue(top.sub(2), luaS_newlstr(L, buf.as_slice()));
+            return Some(2);
+        }
+    }
     let mut n = 1;
     while n < total {
         let o = top.sub(n as usize + 1);
