@@ -22,7 +22,8 @@ Build the Rust release binaries before running the tools.
 All are environment variables read by `luau.exe` with `LUAU_TRACE=1`:
 
 - `LUAU_TRACE_TIME=1`: time spent recording, optimizing and generating
-  code (exit stubs separately), printed at exit.
+  code (exit stubs separately), printed at exit. `benchmarks/many.lua`
+  builds 200 traces: the trace-build benchmark.
 - `LUAU_TRACE_LOG=1` (`=2` for abort reasons): every trace started,
   compiled, aborted and exited. `python tools/trace_report.py log.txt`
   summarizes such a log (`--json` too).
