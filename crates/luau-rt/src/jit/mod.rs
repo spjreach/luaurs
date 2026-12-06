@@ -1110,7 +1110,10 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
         let ra = base.add(((insn >> 8) & 0xff) as usize);
         let (limit, stepv, idx) = (crate::lobject::nvalue(ra), crate::lobject::nvalue(ra.add(1)), crate::lobject::nvalue(ra.add(2)));
         let left = ((limit - idx) / stepv).floor();
-        if left < SHORT_TRIP as f64 {
+        // (LUAU_TRACE_SHORTTRIP=n: another threshold - 0 enters traces even
+        // on a loop's last iteration, a stress test for exits)
+        static SHORT: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        if left < *SHORT.get_or_init(|| std::env::var("LUAU_TRACE_SHORTTRIP").ok().and_then(|v| v.parse().ok()).unwrap_or(SHORT_TRIP as f64)) {
             *ctr = 1024;
             return npc as usize;
         }

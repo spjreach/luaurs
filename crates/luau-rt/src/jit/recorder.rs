@@ -3528,10 +3528,18 @@ impl Recorder {
                     _ => None,
                 })
                 .collect();
+            // (upvalue stores write through closures' cells: the same cell
+            // may be reached through another closure's UPtr, so a load
+            // through one is never loop-invariant when the loop stores any
+            // upvalue)
+            let ustores = rec.insts.iter().any(|x| matches!(x.op, Op::UStore { .. } | Op::CloseUpvals { .. }));
             for (i, inst) in rec.insts.iter().enumerate() {
                 let Op::XLoad { p, .. } = inst.op else { continue };
                 let Some(pp) = pre[p.index()] else { continue };
                 if map[i].is_some() {
+                    continue;
+                }
+                if ustores && matches!(rec.inst(p).op, Op::UPtr { .. }) {
                     continue;
                 }
                 let m = rec_mem(rec, p);

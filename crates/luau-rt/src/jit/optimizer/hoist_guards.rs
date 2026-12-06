@@ -33,7 +33,8 @@ pub fn run(t: &mut Trace) -> bool {
     let writes = body.clone().any(|i| {
         let x = &t.insts[i];
         x.moves_tables()
-            || matches!(x.op, Op::XStore { .. } | Op::TSet { .. })
+            // (upvalue stores write the memory UPtr loads read)
+            || matches!(x.op, Op::XStore { .. } | Op::TSet { .. } | Op::UStore { .. } | Op::CloseUpvals { .. })
             || matches!(x.op, Op::Builtin { bfid, .. } if bfid == B::Rawset as u8 || bfid == B::TableInsert as u8)
     });
     // what can move or resize table storage (add keys, grow arrays): value

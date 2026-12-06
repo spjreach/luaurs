@@ -527,8 +527,15 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     }
     // values in registers still needed after instruction i (saved around a
     // call out of the trace)
+    // (an instruction that calls out and can exit after the call - a
+    // builtin that gives up, a C call - still needs the values its own exit
+    // stores: those whose last use is that exit survive the call too)
     let live_across = |i: usize| -> Vec<Home> {
-        (0..i).filter(|&j| matches!(home[j], Home::G(_) | Home::F(_)) && used[j] && (last[j] == END || last[j] > i)).map(|j| home[j]).collect()
+        let exits_after = t.insts[i].snapshot().is_some();
+        (0..i)
+            .filter(|&j| matches!(home[j], Home::G(_) | Home::F(_)) && used[j] && (last[j] == END || last[j] > i || (exits_after && last[j] == i)))
+            .map(|j| home[j])
+            .collect()
     };
     // a trace that allocates checks for GC work at its back edge (and exits
     // for the collector to run: nothing collects while a trace runs)
@@ -1179,8 +1186,11 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let live = live_across(i);
                 let (ra, b, c) = (*ra - *off, *b - *off, *c - *off);
                 // (two operands: a per-site cache of results, see
-                // `helpers::concat`)
-                let cache = if c == b + 1 { Box::leak(Box::new(helpers::ConcatCache::new())) as *mut _ as u64 } else { 0 };
+                // `helpers::concat`; not inside an inlined call - the cache
+                // is checked before the call's frame is pushed, against the
+                // trace's own base, where these slot numbers mean other
+                // slots)
+                let cache = if c == b + 1 && *off == 0 { Box::leak(Box::new(helpers::ConcatCache::new())) as *mut _ as u64 } else { 0 };
                 call_out(&mut a, &live, helpers::concat as usize, &[Arg::L, Arg::Imm(ra as u64 | (b as u64) << 16 | (c as u64) << 32), Arg::Imm(*savedpc as u64), Arg::Imm(*frames as u64), Arg::Imm(cache)]);
                 a.load(R::R13, R::R12, OFF_BASE);
             }
