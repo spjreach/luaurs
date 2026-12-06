@@ -115,21 +115,20 @@ LUAU_TRACE=1 luau script.luau
 
 Everything outside the traced loops still runs on the regular JIT, so it never makes a program
 much slower; on loop-heavy code it can make it a lot faster. On the classic shootout programs
-(Windows x64, milliseconds as each program times itself, median of 7 runs, lower is better):
+(Windows x64, milliseconds as each program times itself, median of 7 runs, lower is better;
+measured 2026-12-06):
 
 | Benchmark | luaurs + tracing | C++ Luau (JIT) | LuaJIT 2.1 |
 |---|---:|---:|---:|
-| mandel | **10.5** | 152.0 | 31.3 |
-| spectral-norm | 2.4 | 37.5 | **2.0** |
-| n-body | **3.3** | 8.9 | 3.7 |
-| heapsort | **17.3** | 40.0 | 22.3 |
-| fannkuch-redux | 24.2 | 48.8 | **23.3** |
-| binary-trees | 61.4 | 91.1 | **60.3** |
+| mandel | **9.0** | 150.0 | 30.7 |
+| spectral-norm | **1.9** | 37.3 | 2.0 |
+| n-body | **3.1** | 8.5 | 3.3 |
+| heapsort | **16.7** | 39.8 | 22.0 |
+| fannkuch-redux | **23.1** | 48.5 | 23.3 |
+| binary-trees | **57.9** | 91.8 | 59.7 |
 
-It beats C++ Luau on all of them and LuaJIT on mandel (3x: allocation sinking removes all of its
-complex-number tables), heapsort and n-body. Once the traces are built, the other three run at
-LuaJIT's speed or faster; what's left there is warm-up, the time spent recording and compiling
-traces during the first run.
+It beats C++ Luau and LuaJIT on all of them: LuaJIT by 3x on mandel (allocation sinking removes
+all of its complex-number tables), by about 25% on heapsort, and by a few percent on the rest.
 
 Traces handle calls (inlined, vararg functions included), recursion (function traces), upvalues,
 closures (also capturing locals by reference), table creation and fields, arrays and appends, `#t`,
@@ -395,10 +394,10 @@ average. Right now luaurs wins 158 of 222 benchmarks; the rest are the to-do lis
 | Priority | Improvement | Status |
 |---|---|---|
 | High | Close the remaining benchmark gaps: `life`, `pcmmix` (about 8%), `air` (about 7%), `table.find` loops over numbers, `n-body-vector`, `%s` string interpolation (5–8%) | In progress. Done so far: `murmur128_int64` (now 1.25× faster than C++), proxy `__index` (about 1.7× faster), `table.find` on tables and strings (now even) |
-| High | Tracing JIT (LuaJIT-style, `LUAU_TRACE=1`): beat LuaJIT | In progress: ahead on mandel, heapsort and n-body, at LuaJIT's speed once warmed up on the rest (see above); next is cheaper trace building (warm-up), then turning it on by default |
+| High | Tracing JIT (LuaJIT-style, `LUAU_TRACE=1`): beat LuaJIT | Ahead of LuaJIT on all six shootout programs (see above); next is cheaper trace building (warm-up), then turning it on by default |
 | High | Keep integer (`int64`) loop variables in CPU registers across iterations | Planned (numbers and vectors already are) |
 | High | Expand JIT support beyond Windows x64 | Planned; Linux/macOS interpreter builds in progress |
-| High | More JIT/interpreter differential tests | Largely done: 84 of 96 opcodes covered; a random-program fuzzer against C++ Luau is running |
+| High | More JIT/interpreter differential tests | Done: every opcode a script can produce is covered (the rest need host userdata types, a debugger or native code); a random-program fuzzer against C++ Luau runs in the suite |
 | High | Improve JIT deoptimization and fallback coverage | Ongoing (type-change and metamethod bail tests added) |
 | Medium | Type checker integration | Planned |
 | Medium | More detailed JIT profiling tools | Planned |

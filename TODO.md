@@ -2,43 +2,52 @@
 
 The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
 
-Last updated 2026-12-05. `main` is at `bb40910`, released as **v0.2.0**.
+Last updated 2026-12-06. `main` has sol's round-2 branches merged on top of the **v0.2.0** release (`bb40910`).
 
 **Owners:** **[sol]** means assigned to sol (GPT-6.2-sol): it pushes `sol/<task>` branches and Claude reviews, tests and merges them. **[claude]** means Claude. **[open]** means nobody has it yet.
 
 ## Done since the last version of this list
 
-- Merged sol's `trace-exit-restore`: spill and constant exit entries go through the shared restore.
-- Merged `trace-record-speed`: recording on `many.lua` dropped from ~85 to 52 ms.
-- Merged `string-sub` (the cache is keyed by truncated integer bounds) and `tostring-concat` (direct prefix + number formatting).
-- For each of those, Claude reviewed the code, checked that the IR is identical on n-body and fannkuch, checked the edge cases against C++, and ran the full suite.
-- [claude] The optimizer's cleanup loop after narrowing now stops early, as the main loop already did. Same IR, small gain (~2%). Pushed (`aef7be4`).
-- [claude] **Fixed three wrong-code bugs in the tracing JIT** (`460c56e`), each with a regression test that fails without its fix:
-  1. The old `SHORT_TRIP` crash: a value needed only by the exit of an instruction that calls out was not kept alive across the call.
-  2. The concat cache inside inlined calls used the wrong frame base: lost upvalue updates and wrong results.
-  3. Loads through upvalue pointers were hoisted out of loops that store upvalues.
-- [claude] New stress switch `LUAU_TRACE_SHORTTRIP=0`: traces are entered even on a loop's last iterations, which exercises exits much harder.
-- [claude] `safe_run.ps1` now reports real exit codes; it used to print an empty one, so crashes only showed up as output differences.
-- [claude] README: fresh tracing-JIT numbers against C++ and LuaJIT; removed the stale "can't trace yet" list.
+Sol's round 2, reviewed, tested and merged by Claude:
+
+- **`sol/spectral-loop`** (`eb015ae`): spectral-norm's inner loop. `L->global` stays in a free callee-saved register for the back-edge interrupt check (the check itself stays), a guarded array load uses `[base + index*8]` directly, and AVX int-to-double conversions take a live constant's register as the upper lane. Review: the prologue saves every callee-saved register, the register is reloaded at every way back into the loop (side-trace re-entry and body entry), and the scaled `lea` keeps the 32-bit zero-extension.
+- **`sol/side-trace-entry`** (`aeef49e`): a side trace reuses its parent's registers for loop-invariant numbers and the array base/size. Side-trace doubles come from RIP-relative literals. Review: values are offered only at call-free exits of call-free parents that store only to existing array elements, for table slots no snapshot writes, and only to the side trace's call-free entry prefix.
+- **`sol/gc-first-run`** (`abcd96f`): the mark phase has a fast path for strong array-only tables. Review: same visit order, and the same work charge as `table_cost`. The skipped dummy-node `removeentry` is a no-op (its key is nil). Sol's page-batching experiments showed no gain and were reverted on the branch.
+  - Claude kept the `propagatemark` fast path but dropped the branch inlined into `markvalue`: it cost mandel ~3% (method JIT, 21 pairs) for no gain of its own. Against main: binary-trees 0.96 (method JIT) and 0.97 (traced).
+- **`sol/deterministic-traces`** (`ee5125c`, sol forgot to push it; Claude pushed it after review): `rdtsc` timing is now opt-in (`LUAU_TRACE_CYCLES=1`). By default only consecutive root-entry failures count as a storm, and a storm on a trace of 1024+ instructions stops re-recording that loop. Trace dumps are named by entry and parent exit, so runs can be compared (`LUAU_TRACE_DUMP_RAW=1` keeps the old per-recording ids).
+  - **It includes the fix for the flaky Mandelbrot crash** (`469e761`): a linked trace could change the active frame before the exit handler read it. `tc/mand.lua` and `tc/mand6.lua` with `LUAU_TRACE_SHORTTRIP=0 LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=2`: 80 of 80 runs matched C++ (it used to crash about 1 run in 15).
+- **`sol/tools-in-repo`** (`f87e470`): the suite (`tools/big_nobench.sh`), `bccheck.sh`, `ab.sh`, `safe_run.ps1`, `winprof.py`, the `tools/tc/` trace corpus and the benchmark variants (`tools/benchmarks/`) are in the repo. `LUAU_REF` and `LUAJIT` set the reference executables. See `tools/README.md`.
+
+Claude:
+
+- **Fixed the hang with tracing on the plain interpreter** (`--no-codegen` + `LUAU_TRACE=1`, `tc/accum.lua`). When a trace's integer-narrowed version fails to compile (here: `7 - (i - x)`, an I64 op with a constant first operand), its fallback version is installed. The fallback never got the trace's root key, so every exit resumed at pc 0 and ran the function again from its start, forever. It also lost `no_int` (so it could narrow integers that a failed entry check had turned off) and a linked trace's link cell. Regression test: `tests/trace/trace_fallback_resume.lua`.
+- **Stress modes are in the suite**: `STRESS=1` in `tools/jitdiff.sh` also runs tracing on the plain interpreter and `LUAU_TRACE_SHORTTRIP=0`. `big_nobench.sh` runs both at hot-loop 56 and 2, over `tests/jit`, `tests/trace` and `tools/tc`.
+- **Differential tests: every opcode a script can produce is covered.** New tests: `jit_op_loadkx_jumpx.lua` (13,232 `LOADKX`, 3 `JUMPX`, from a generated function) and `jit_op_coverage.lua` (`COVERAGE`, run with `--coverage`). The rest of the 96 can't come from a script: `GETUDATAKS`, `SETUDATAKS` and `NAMECALLUDATA` need host userdata type info, `NATIVECALL` is set up by native code at run time, `BREAK` comes from debugger breakpoints, `CMPPROTO` and `NOP` aren't emitted by the compiler, and `COUNT` isn't an opcode.
+- **`--coverage` now writes `coverage.out`** (lcov, as C++ Luau's CLI does) and prints the same `Coverage dump written to ...` line. Before, the flag compiled with coverage but never wrote anything. The file is byte-identical to C++'s.
+- **Fixed: the tracing JIT skipped coverage counts.** The recorder treated `COVERAGE` as a no-op, so lines inside a trace stopped counting hits. Code compiled with coverage now isn't traced: the interpreter and the method JIT count every hit. `tools/jitdiff.sh` now compares `coverage.out` between modes too.
+- **The backend compiles I64 ops with a constant first operand** (`k - y`). Loops like `x = 7 - (i - x)` used to fall back to doubles; they now stay on integers and run ~27% faster.
+- **No slowdown against main** (interleaved medians, 15 pairs). Method JIT: all six within ±1.1%, binary-trees 0.96. Tracing: mandel 0.67, fannkuch-redux 0.96, spectral-norm 0.96, binary-trees 0.97, heapsort 0.99, n-body 1.00.
+- README and the crate README: fresh tracing-JIT table (three-way, below), and the opcode-coverage roadmap row.
+- Saved sol's uncommitted Dec 2 experiments as local commits so nothing is lost: `sol/wip-gc-mark`, `sol/wip-table-append`, `sol/wip-table-iteration`, `sol/wip-trace-optimize-speed`, `sol/wip-spectral-dec2`. None are reviewed; the TODO already records these attempts as showing no gain.
 
 ## 1. Release and docs
 
-- [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0. The full suite passed on the release commit.
-- [x] README: tracing-JIT table and roadmap row refreshed (2026-12-05).
+- [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
 - [ ] [open] README: refresh the method-JIT table against C++ Luau, and the 158/222 count, after a full 222-benchmark run.
+- [ ] [open] Release v0.2.1 or v0.3.0 with this round.
 
 ## 2. Tracing JIT (`LUAU_TRACE=1`) against LuaJIT
 
-At steady state we're at or ahead of LuaJIT on all six shootout benchmarks:
+**We're now ahead of LuaJIT on all six shootout benchmarks**, including warm-up. We used to trail on spectral-norm (~1.07), fannkuch-redux (~1.02) and binary-trees (~1.01). Milliseconds, median of 7, 2026-12-06 (also in the README):
 
-| Benchmark | Ours ÷ LuaJIT |
-|---|---|
-| mandel | 0.41 |
-| heapsort | 0.78 |
-| n-body | ~0.98 |
-| binary-trees, fannkuch-redux, spectral-norm | ~1.0 |
-
-On the 3-run scores we still trail: spectral-norm ~1.07, fannkuch-redux ~1.02, binary-trees ~1.01. That's warm-up: the time it takes to build traces.
+| Benchmark | luaurs + tracing | C++ Luau (JIT) | LuaJIT | Ours ÷ LuaJIT |
+|---|---:|---:|---:|---:|
+| mandel | 9.0 | 150.0 | 30.7 | 0.29 |
+| heapsort | 16.7 | 39.8 | 22.0 | 0.76 |
+| n-body | 3.1 | 8.5 | 3.3 | 0.93 |
+| spectral-norm | 1.9 | 37.3 | 2.0 | 0.95 (`sn_1000` steady state: 0.96) |
+| fannkuch-redux | 23.1 | 48.5 | 23.3 | 0.99 |
+| binary-trees | 57.9 | 91.8 | 59.7 | 0.97 |
 
 | Stage of trace build (`many.lua`, 200 traces) | Before | Now |
 |---|---|---|
@@ -46,23 +55,16 @@ On the 3-run scores we still trail: spectral-norm ~1.07, fannkuch-redux ~1.02, b
 | optimize | ~100 ms | 93 ms |
 | codegen | ~90 ms | 64 ms (exit stubs 25 ms) |
 
-- [ ] [open] **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up: fixpoint early stop, map pre-sizing, the fast hasher, allocation-free operands. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
+- [ ] [open] **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
   - Option A: store snapshots as deltas against the previous snapshot, so a rewrite only touches the changed entries.
   - Option B: fold and CSE while recording (LuaJIT's FOLD/CSE as the IR is emitted), which needs fewer later passes.
   - Either is a multi-day change. Require identical IR on n-body and fannkuch, plus the full suite.
-- [ ] [sol] `sol/spectral-loop`: spectral-norm's inner loop, 19–20 instructions per iteration against LuaJIT's 17. Keep `L->global` in a register for the interrupt check, and fold the load into `mulsd`.
-- [ ] [sol] `sol/side-trace-entry`: hot side traces in fannkuch reload constants and table base/size on every entry.
-- [ ] [sol] `sol/deterministic-traces`: trace selection depends on timing (`rdtsc` and storm cycles), so trace sets differ between runs. Make the default deterministic.
+- [x] I64 ops with a constant first operand compile (see the top of this list).
+- [x] Trace selection is deterministic: binary-trees and spectral-norm each gave one dump in 12 of 12 runs (addresses normalised, hex and decimal), with the machine under load.
+- [ ] [open] Check that the 1024-instruction storm cut-off (`LARGE_STORM_TRACE` in `jit/mod.rs`) isn't too eager on bigger programs: the 222-benchmark run with `LUAU_TRACE=1` will show it.
 - [ ] [open] Exit stubs still generated per exit: sunk-table exits (`materialize`), the interrupt exit and deferred conversions.
 - [ ] [open] Keep `int64` loop variables in registers across iterations (README roadmap).
 - [ ] [open] Decide whether the tracing JIT can be on by default: the full suite plus the 222-benchmark run with `LUAU_TRACE=1`, with no regressions against the method JIT.
-- [x] The old `SHORT_TRIP` crash: found and fixed (live values across calls with exits).
-- [ ] [sol] **Flaky crash**, about 1 run in 15: `LUAU_TRACE_SHORTTRIP=0 LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=2 luau.exe tc/mand.lua` (and `tc/mand6.lua`) segfaults. It's timing dependent; make tracing deterministic first (`sol/deterministic-traces`), then fix it.
-- [ ] [open] **Hang with tracing on the plain interpreter** (`--no-codegen` + `LUAU_TRACE=1`, hot-loop thresholds 2/1/56). The negative-step loop `for i = n, 1, -3 do x = 7 - (i - x) end` (in `tc/accum.lua`, also `tests/trace/trace_int_accumulator.lua`) never finishes: the trace keeps exiting through its entry snapshot (snap 2) and the loop makes no progress.
-  - It goes away with `LUAU_TRACE_NOICTL=1` or `LUAU_TRACE_NOMODPHI=1`. With the method JIT (the default) it's correct.
-  - It's old: the Nov 30 build has it too.
-  - Start by comparing the loop slots the interpreter hands the trace with what the method JIT hands it (integer loop control with a negative step).
-- [ ] [open] Add to the suite: the stress modes that found these bugs (`LUAU_TRACE_SHORTTRIP=0` with hot-loop 56 and 2, and `--no-codegen` with hot-loop 2), over `tests/jit`, `tests/trace` and the trace corpus, compared against the interpreter with addresses normalised.
 
 ## 3. Everyday operations against LuaJIT (ns per operation)
 
@@ -70,12 +72,10 @@ On the 3-run scores we still trail: spectral-norm ~1.07, fannkuch-redux ~1.02, b
 |---|---|---|---|
 | `table.insert` / `t[#t+1]=` | ~10 | 5 | mostly structural (16-byte values against 8-byte ones); sol's attempt showed no gain |
 | `string.sub` | 2.6–2.9 | 1.5 | improved from 3.5 by sol's integer-keyed cache |
-| `tostring` + concat | **58.5** | 65.5 | **now faster than LuaJIT** (was 76) |
+| `tostring` + concat | **58.5** | 65.5 | **faster than LuaJIT** (was 76) |
 | `string.format` | 80–87 | 67 | three fast paths merged; the rest is string interning (`luaS_hash` must not change) |
 | `pairs` / `ipairs` | 2.3 / 0.8–1.4 | 1.5 / 0.5 | sol's attempt showed no gain |
 | `string.upper` (constant input) | 1.4 | 0.5 | |
-
-- [x] Re-measured (2026-12-05).
 
 ## 4. C++ Luau's benchmark suite (method JIT, the default)
 
@@ -85,16 +85,15 @@ luaurs wins 158 of 222. Remaining gaps from the README: `life`, `pcmmix` (~8%), 
 
 ## 5. Garbage collection and memory
 
-- [ ] [sol] `sol/gc-first-run`: binary-trees' first iteration is ~6 ms slower than steady state, because of heap growth (page faults and early collections). `collectgarbage("count")` and the pacing defaults must not change.
+- [x] `sol/gc-first-run`: merged (mark fast path for array-only tables).
+- [ ] [open] binary-trees' first iteration still lags steady state. Sol measured page batching, cheaper free-page bookkeeping and exact-size Windows pages: no repeatable gain. What's left is likely page faults on fresh memory; `collectgarbage("count")` and the pacing defaults must not change.
 
 ## 6. Correctness, testing and tooling
 
-- [ ] [sol] `sol/tools-in-repo`: move the scratchpad test tooling into `tools/` so CI and other machines can run it:
-  - `big_nobench.sh`, `bccheck.sh` and its reference files;
-  - `safe_run.ps1`, `ab.sh` and `winprof.py`;
-  - the `tc/` trace corpus and the benchmark variants.
-- [ ] [open] Differential tests: 84 of 96 opcodes covered. Cover the last 12.
+- [x] Tooling in the repo (`tools/`), stress modes in the suite, opcode coverage (see the top of this list).
 - [ ] [open] More deoptimization and fallback tests (type changes, metamethods).
+- [ ] [open] CI: run `tools/big_nobench.sh` on a Windows runner (it needs C++ Luau built there for `LUAU_REF`).
+- [ ] [open] `--coverage` doesn't yet track modules loaded with `require` (C++ does, through its require hooks).
 
 ## 7. Platforms and features
 
@@ -105,13 +104,12 @@ luaurs wins 158 of 222. Remaining gaps from the README: `life`, `pcmmix` (~8%), 
 
 ## 8. Housekeeping
 
-- [x] Dropped the old stash and deleted the WIP patch file (their work landed as `08de6d7`).
-- [ ] [open] Delete merged branches on GitHub (`sol/trace-exit-restore`, `sol/trace-record-speed`, `sol/string-sub`, `sol/tostring-concat`).
-- [ ] [open] Keep `main` and `trace-hybrid` in sync, or retire `trace-hybrid`.
+- [x] Deleted merged branches on GitHub: `sol/trace-exit-restore`, `sol/trace-record-speed`, `sol/string-sub`, `sol/tostring-concat`, and this round's `sol/spectral-loop`, `sol/side-trace-entry`, `sol/gc-first-run`, `sol/deterministic-traces`, `sol/tools-in-repo`, `sol/todo-handoff`.
+- [ ] [open] Retire `trace-hybrid`, or keep pushing `main` to it: it was identical to `main` and got this round's `main` too.
 
 ## Rules for any change
 
-1. Behaviour identical to C++ Luau. The bytecode stays byte-identical (`bccheck.sh`).
+1. Behaviour identical to C++ Luau. The bytecode stays byte-identical (`tools/bccheck.sh`).
 2. Prove every speed-up with interleaved A/B medians, and prove no slowdown elsewhere.
-3. Build at BelowNormal priority and run tests and benchmarks at Idle. Run new JIT code under the 1 GB / 30 s watchdog.
-4. Full suite green before every push to `main`.
+3. Build at BelowNormal priority and run tests and benchmarks at Idle. Run new JIT code under the 1 GB / 30 s watchdog (`tools/safe_run.ps1`).
+4. Run the full suite (`tools/big_nobench.sh`) before pushing a task branch. Claude reviews and merges into `main`, with the full suite green.
