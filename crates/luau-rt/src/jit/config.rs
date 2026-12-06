@@ -20,7 +20,7 @@ pub struct TraceConfig {
     pub hotloop: u32,
     /// Maximum recorded IR instruction count (`LUAU_TRACE_MAXLEN`).
     pub max_trace_len: usize,
-    /// Optional directory for `trace-N.ir` files (`LUAU_TRACE_DUMP`).
+    /// Optional directory for installed trace IR (`LUAU_TRACE_DUMP`).
     pub dump_dir: Option<PathBuf>,
 }
 

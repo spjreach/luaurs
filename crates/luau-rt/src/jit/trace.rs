@@ -245,9 +245,13 @@ impl Trace {
 
     /// Text dump, one instruction per line (`LUAU_TRACE_DUMP`).
     pub fn dump(&self) -> String {
+        let mut s = format!("trace {} at pc {} tag {} side_of {:?}\n", self.id.0, self.start_pc, self.tag, self.side_of);
+        self.append_ir(&mut s);
+        s
+    }
+
+    pub(crate) fn append_ir(&self, s: &mut String) {
         use std::fmt::Write;
-        let mut s = String::new();
-        let _ = writeln!(s, "trace {} at pc {} tag {} side_of {:?}", self.id.0, self.start_pc, self.tag, self.side_of);
         for (i, inst) in self.insts.iter().enumerate() {
             if matches!(inst.op, Op::Nop) {
                 continue;
@@ -258,6 +262,5 @@ impl Trace {
             let e: Vec<String> = sn.entries.iter().map(|e| format!("r{}={}", e.slot, e.value.0)).collect();
             let _ = writeln!(s, "snap {} pc {} [{}]", i, sn.pc, e.join(" "));
         }
-        s
     }
 }

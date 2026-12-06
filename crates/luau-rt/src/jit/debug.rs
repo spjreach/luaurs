@@ -1,6 +1,9 @@
 //! Optional tracing-JIT diagnostics (`LUAU_TRACE_LOG`, `LUAU_TRACE_DUMP`).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::PathBuf;
 
@@ -65,7 +68,62 @@ pub fn log(event: Event<'_>) {
     }
 }
 
-/// Write the IR to `trace-N.ir` when `LUAU_TRACE_DUMP` names a directory.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DumpSite {
+    Root(u32, u32),
+    Side(u64, u32),
+}
+
+#[derive(Default)]
+struct DumpIds {
+    by_tag: HashMap<u16, u64>,
+    revisions: HashMap<DumpSite, usize>,
+}
+
+impl DumpIds {
+    fn key(&mut self, site: DumpSite) -> u64 {
+        let revision = self.revisions.entry(site).or_default();
+        let mut hasher = DefaultHasher::new();
+        (site, *revision).hash(&mut hasher);
+        *revision += 1;
+        hasher.finish()
+    }
+}
+
+thread_local! {
+    static DUMP_IDS: RefCell<DumpIds> = RefCell::new(DumpIds::default());
+}
+
+/// Dump the final IR with identities based on prototype, entry and parent
+/// exit. Independent exits can become hot in either order while selecting
+/// the same traces. Keep native execution tags in the raw diagnostic.
+pub(crate) fn dump_compiled_ir(trace: &Trace, proto_id: impl FnOnce() -> u32) -> io::Result<Option<PathBuf>> {
+    let Some(dir) = TraceConfig::global().dump_dir.as_ref() else {
+        return Ok(None);
+    };
+    if crate::trace_flag!("LUAU_TRACE_DUMP_RAW") {
+        return Ok(None);
+    }
+    let Some((key, parent)) = DUMP_IDS.with_borrow_mut(|ids| {
+        let (site, parent) = match trace.side_of {
+            Some((tag, exit)) => {
+                let key = *ids.by_tag.get(&tag)?;
+                (DumpSite::Side(key, exit), Some((key, exit)))
+            }
+            None => (DumpSite::Root(proto_id(), trace.root_key.1), None),
+        };
+        let key = ids.key(site);
+        ids.by_tag.insert(trace.tag, key);
+        Some((key, parent))
+    }) else {
+        return Ok(None);
+    };
+    let mut ir = format!("trace {key:016x} at pc {} side_of {parent:?}\n", trace.start_pc);
+    trace.append_ir(&mut ir);
+    write_dump(dir, format!("trace-{key:016x}.ir"), ir)
+}
+
+/// Dump IR with the trace and tag numbers used by logging and assembly dumps.
 ///
 /// Returns the created path, `Ok(None)` when dumping is disabled, or the I/O
 /// error if the directory/file could not be created. The caller decides how
@@ -74,9 +132,20 @@ pub fn dump_ir(trace: &Trace) -> io::Result<Option<PathBuf>> {
     let Some(dir) = TraceConfig::global().dump_dir.as_ref() else {
         return Ok(None);
     };
+    write_dump(dir, format!("trace-{}.ir", trace.id.0), trace.dump())
+}
+
+pub(crate) fn dump_raw_ir(trace: &Trace) -> io::Result<Option<PathBuf>> {
+    if TraceConfig::global().dump_dir.is_some() && crate::trace_flag!("LUAU_TRACE_DUMP_RAW") {
+        return dump_ir(trace);
+    }
+    Ok(None)
+}
+
+fn write_dump(dir: &std::path::Path, name: String, ir: String) -> io::Result<Option<PathBuf>> {
     fs::create_dir_all(dir)?;
-    let path = dir.join(format!("trace-{}.ir", trace.id.0));
-    fs::write(&path, trace.dump())?;
+    let path = dir.join(name);
+    fs::write(&path, ir)?;
     Ok(Some(path))
 }
 
@@ -95,7 +164,20 @@ fn abort_name(reason: &AbortReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{AbortReason, Event};
+    use super::{AbortReason, DumpIds, DumpSite, Event};
+
+    #[test]
+    fn sibling_dump_ids_are_independent_of_compilation_order() {
+        let mut first = DumpIds::default();
+        let root = first.key(DumpSite::Root(3, 64));
+        let left = first.key(DumpSite::Side(root, 2));
+        let right = first.key(DumpSite::Side(root, 4));
+        let mut second = DumpIds::default();
+        assert_eq!(root, second.key(DumpSite::Root(3, 64)));
+        assert_eq!(right, second.key(DumpSite::Side(root, 4)));
+        assert_eq!(left, second.key(DumpSite::Side(root, 2)));
+        assert_ne!(left, second.key(DumpSite::Side(root, 2)));
+    }
 
     #[test]
     fn event_lines_have_stable_names_and_fields() {
