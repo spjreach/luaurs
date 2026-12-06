@@ -16,11 +16,11 @@ const MAXTAGLOOP: i32 = 100;
 /// Runtime switch for user-defined classes
 /// (`DebugLuauUserDefinedClassesRuntime`; the conformance runner enables it
 /// for the class tests).
-pub static mut CLASSES_RUNTIME: bool = false;
+pub use luau_common::fflags::DebugLuauUserDefinedClasses as CLASSES_RUNTIME;
 
 #[inline(always)]
 pub unsafe fn classes_enabled() -> bool {
-    CLASSES_RUNTIME
+    CLASSES_RUNTIME.get()
 }
 
 pub unsafe fn luaV_tonumber(obj: *const TValue, n: *mut TValue) -> *const TValue {

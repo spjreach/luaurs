@@ -13,6 +13,7 @@
 //! that then fails (array index: an unsigned compare against the size;
 //! `select`: a signed compare of index - 1), so the trace still exits.
 
+use luau_common::fflags;
 use super::super::ir::instruction::{Cmp, Inst, Op, Ref, SnapId};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
@@ -157,8 +158,7 @@ pub fn int_induction(t: &mut Trace) -> bool {
     if t.no_int >= 2 {
         return false;
     }
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| crate::trace_flag!("LUAU_TRACE_NOINTIND")) {
+    if fflags::TRACE_NOINTIND.get() {
         return false;
     }
     let Some(loop_ref) = t.loop_ref else { return false };
@@ -216,7 +216,7 @@ pub fn int_induction(t: &mut Trace) -> bool {
             Op::Guard { cmp, a, b, .. } => Some(j) != loop_guard && cmp != Cmp::ULt && (t.ty(a) == IrType::Number || t.ty(b) == IrType::Number),
             _ => false,
         });
-        let control = sign.is_some() && loop_guard.is_some() && !branchy && !crate::trace_flag!("LUAU_TRACE_NOICTL");
+        let control = sign.is_some() && loop_guard.is_some() && !branchy && !fflags::TRACE_NOICTL.get();
         if users.is_empty() && !control {
             continue;
         }
@@ -354,7 +354,7 @@ const EXACT: f64 = 4503599627370496.0; // 2^52
 /// be an integer (not -0) below c in magnitude before the loop; the float
 /// values (for exits, other users) are the integers converted.
 pub fn int_mod_phi(t: &mut Trace) -> bool {
-    if t.no_int >= 1 || crate::trace_flag!("LUAU_TRACE_NOMODPHI") {
+    if t.no_int >= 1 || fflags::TRACE_NOMODPHI.get() {
         return false;
     }
     let Some(loop_ref) = t.loop_ref else { return false };

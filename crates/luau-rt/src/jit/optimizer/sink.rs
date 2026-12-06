@@ -32,8 +32,7 @@ fn flushes(op: &Op) -> bool {
 }
 
 pub fn run(t: &mut Trace) {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var_os("LUAU_TRACE_NOSINK").is_some()) {
+    if luau_common::fflags::TRACE_NOSINK.get() {
         return;
     }
     sink_phis(t);

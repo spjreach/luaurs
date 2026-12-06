@@ -32,7 +32,7 @@ fn in_debug_range() -> bool {
     static RANGE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let r = RANGE.get_or_init(|| {
-        let v = std::env::var("LUAU_CODEGEN_RANGE").ok()?;
+        let v = luau_common::fflags::CODEGEN_RANGE.get()?.to_str()?;
         let (a, b) = v.split_once(':')?;
         Some((a.parse().ok()?, b.parse().ok()?))
     });
@@ -73,8 +73,7 @@ unsafe fn mark_tree(p: *mut Proto) {
 /// parsing and compiling the source). `LUAU_CODEGEN_EAGER=1` compiles
 /// everything at once instead.
 pub unsafe fn compile_lazy(L: *mut lua_State, idx: i32) -> (u32, u32) {
-    static EAGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *EAGER.get_or_init(|| std::env::var_os("LUAU_CODEGEN_EAGER").is_some_and(|v| v == "1")) {
+    if luau_common::fflags::CODEGEN_EAGER.get() {
         return compile(L, idx);
     }
     let o = crate::lapi::luaA_toobject(L, idx);

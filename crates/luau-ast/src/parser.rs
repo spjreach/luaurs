@@ -217,10 +217,10 @@ pub struct Parser<'src, 'names> {
 }
 
 /// `FFlag::DebugLuauUserDefinedClasses`: parse `class` declarations.
-pub static USER_DEFINED_CLASSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub use luau_common::fflags::DebugLuauUserDefinedClasses as USER_DEFINED_CLASSES;
 
 fn classes_enabled() -> bool {
-    USER_DEFINED_CLASSES.load(std::sync::atomic::Ordering::Relaxed)
+    USER_DEFINED_CLASSES.get()
 }
 
 /// `FInt::LuauRecursionLimit`.

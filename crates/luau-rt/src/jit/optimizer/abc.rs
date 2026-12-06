@@ -22,7 +22,7 @@ use super::hoist_consts::move_before_loop;
 use crate::jit::ir::instruction::Cmp;
 
 pub fn run(t: &mut Trace) -> bool {
-    if crate::trace_flag!("LUAU_TRACE_NOABC") {
+    if luau_common::fflags::TRACE_NOABC.get() {
         return false;
     }
     let Some(loop_ref) = t.loop_ref else { return false };

@@ -5,6 +5,7 @@
 //! so every `Ref` index stays stable (snapshots and Phis point at them).
 //! `optimize_checked` validates after every pass and after the fixpoint.
 
+use luau_common::fflags;
 use super::ir::validate;
 use super::trace::Trace;
 
@@ -50,7 +51,7 @@ impl Drop for PassReport {
 }
 
 fn pass_time(after: &str) {
-    if !crate::trace_flag!("LUAU_TRACE_PASSTIME") {
+    if !fflags::TRACE_PASSTIME.get() {
         return;
     }
     static REPORT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
@@ -75,7 +76,7 @@ fn pass_time(after: &str) {
 
 fn check(t: &Trace, after: &str) -> Result<(), String> {
     pass_time(after);
-    if cfg!(debug_assertions) || crate::trace_flag!("LUAU_TRACE_VALIDATE") {
+    if cfg!(debug_assertions) || fflags::TRACE_VALIDATE.get() {
         validate(t).map_err(|e| format!("after {after}: {e}"))
     } else {
         Ok(())
@@ -103,7 +104,7 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     let mut quiet = 0;
     for k in 0..5 * PASSES.len() {
         let (pass, name) = PASSES[k % PASSES.len()];
-        if k % PASSES.len() == 0 && crate::trace_flag!("LUAU_TRACE_ROUNDS") {
+        if k % PASSES.len() == 0 && fflags::TRACE_ROUNDS.get() {
             eprintln!("[ROUND] {}", k / PASSES.len());
         }
         if pass(t) {
@@ -165,7 +166,7 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
 /// final `optimize_checked` caller/backend.
 pub fn optimize(t: &mut Trace) {
     if let Err(error) = optimize_checked(t) {
-        if crate::trace_flag!("LUAU_TRACE_VALIDATE") {
+        if fflags::TRACE_VALIDATE.get() {
             eprintln!("[TRACE] invalid IR from the optimizer: {error}");
         }
         debug_assert!(false, "trace optimizer produced invalid IR: {error}");

@@ -10,7 +10,7 @@ use crate::lobject::Proto;
 use super::state::HashMap;
 
 /// LuaJIT's default `hotloop`.
-pub const DEFAULT_HOTLOOP: u32 = 56;
+pub use luau_common::fflags::DEFAULT_HOTLOOP;
 /// Failed recordings before a loop is blacklisted.
 pub const MAX_PENALTY: u8 = 6;
 

@@ -19,6 +19,7 @@
 //! interpreter is unaffected either way (it executes every instruction
 //! itself; the recorder only watches).
 
+use luau_common::fflags;
 use super::ir::builder::IrBuilder;
 use super::ir::instruction::{Cmp, Inst, Op, Ref, SnapId};
 use super::ir::types::IrType;
@@ -156,9 +157,6 @@ pub const MULTRET1: u8 = 0xff;
 /// traces of their own; the outer loop then stays native).
 const UNROLL_LIMIT: usize = 64;
 
-/// Deepest call inlining.
-const MAX_INLINE_DEPTH: usize = 6;
-
 /// Stack slots (from the trace's base) an open upvalue read by the trace
 /// must not point into (covers every inlined frame: see `stack_need`).
 const STACK_WINDOW: usize = 1024;
@@ -288,7 +286,7 @@ impl Recorder {
                 let ty = t.ty(e.value);
                 set(&mut known, e.slot as usize, ty.tag().map(|_| ty));
             }
-            if crate::trace_flag!("LUAU_TRACE_NOKNOWN") {
+            if fflags::TRACE_NOKNOWN.get() {
                 known.clear();
             }
             known
@@ -581,7 +579,7 @@ impl Recorder {
             };
         }
         if pc == self.start_pc && self.steps > 0 && !inlined && !self.func {
-            if self.exits_next(pc, base) && !crate::trace_flag!("LUAU_TRACE_NOLASTITER") {
+            if self.exits_next(pc, base) && !fflags::TRACE_NOLASTITER.get() {
                 // the loop's own test is about to end it: this was its last
                 // iteration, often a path no other iteration takes (a
                 // trace of it would leave every time) - record another one
@@ -1142,7 +1140,7 @@ impl Recorder {
                     let nil = self.b.knil();
                     self.b.set_slot(a + 3 + k, nil);
                 }
-            } else if aux >= 0 && i_now >= (*h).sizearray as usize && (*h).node != crate::ltable::dummynode() && !crate::trace_flag!("LUAU_TRACE_NOHPAIRS") {
+            } else if aux >= 0 && i_now >= (*h).sizearray as usize && (*h).node != crate::ltable::dummynode() && !fflags::TRACE_NOHPAIRS.get() {
                 // (the hash part: its next node - its end is not recorded)
                 if !self.hash_pairs_step(a, aux, base)? {
                     return Err(unsupported_type("end of a generic for over a hash part"));
@@ -1167,7 +1165,7 @@ impl Recorder {
             }
             let h = hvalue(base.add(a + 1));
             let i_now = (*base.add(a + 2)).value.p as usize;
-            if aux >= 0 && i_now >= (*h).sizearray as usize && (*h).node != crate::ltable::dummynode() && !crate::trace_flag!("LUAU_TRACE_NOHPAIRS") {
+            if aux >= 0 && i_now >= (*h).sizearray as usize && (*h).node != crate::ltable::dummynode() && !fflags::TRACE_NOHPAIRS.get() {
                 // pairs over the hash part: the next node with a value
                 return if self.hash_pairs_step(a, aux, base)? { Ok(()) } else { Err(AbortReason::LeftLoop) };
             }
@@ -1226,8 +1224,8 @@ impl Recorder {
             let p = self.cur_proto();
             // (a loop of an inlined call, in any trace: its own trace -
             // unrolled, each trip count was a side trace of its own)
-            let inlined_loop = self.funcs.len() > 1 && self.mm.is_empty() && crate::trace_flag!("LUAU_TRACE_NOINLINELOOPS");
-            if (inlined_loop || (self.funcs.len() <= 1 && self.side.is_none())) && !crate::trace_flag!("LUAU_TRACE_NOINNERFIRST") && !super::state::with(|s| s.hot.is_blacklisted(p, target)) {
+            let inlined_loop = self.funcs.len() > 1 && self.mm.is_empty() && fflags::TRACE_NOINLINELOOPS.get();
+            if (inlined_loop || (self.funcs.len() <= 1 && self.side.is_none())) && !fflags::TRACE_NOINNERFIRST.get() && !super::state::with(|s| s.hot.is_blacklisted(p, target)) {
                 return Err(AbortReason::InnerLoop { proto: p as usize, header: target });
             }
             // an unrolled inner while/repeat loop's back edge
@@ -1278,7 +1276,7 @@ impl Recorder {
             && (*hvalue(base.add(bb))).metatable.is_null()
             && c >= (*hvalue(base.add(bb))).sizearray as usize
             && (*hvalue(base.add(bb))).node == crate::ltable::dummynode()
-            && !crate::trace_flag!("LUAU_TRACE_NOAMISS")
+            && !fflags::TRACE_NOAMISS.get()
         {
             // past the array part of a table with no hash part and no
             // metatable: nil (checked: the size, no hash part, no metatable)
@@ -2046,7 +2044,7 @@ impl Recorder {
             self.pending = Some((None, 0, call_at as u32 + 1, false));
             return Ok(());
         }
-        if bfid == B::TableInsert as u8 && nres == 0 && nargs == 2 && self.b.trace.ty(args[0]) == IrType::Table && !crate::trace_flag!("LUAU_TRACE_NOINSERTINLINE") {
+        if bfid == B::TableInsert as u8 && nres == 0 && nargs == 2 && self.b.trace.ty(args[0]) == IrType::Table && !fflags::TRACE_NOINSERTINLINE.get() {
             // table.insert(t, v) of a plain table with room in its array
             // part: t[#t + 1] = v (anything else exits before the FASTCALL)
             let s0 = if op == O::FastCall as u8 { ra + 1 } else { b_of(insn) };
@@ -2071,7 +2069,7 @@ impl Recorder {
                 return Ok(());
             }
         }
-        if bfid == B::StringSub as u8 && nres == 1 && (nargs == 2 || nargs == 3) && self.b.trace.ty(args[0]) == IrType::String && args[1..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number) && !crate::trace_flag!("LUAU_TRACE_NOSTRSUB") {
+        if bfid == B::StringSub as u8 && nres == 1 && (nargs == 2 || nargs == 3) && self.b.trace.ty(args[0]) == IrType::String && args[1..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number) && !fflags::TRACE_NOSTRSUB.get() {
             self.guard_safeenv(clr);
             let j = if nargs == 3 { args[2] } else { self.b.knum(-1.0) };
             let v = self.b.emit(Op::StrSub { s: args[0], i: args[1], j }, IrType::String);
@@ -2079,7 +2077,7 @@ impl Recorder {
             self.pending = Some((None, 0, call_at as u32 + 1, false));
             return Ok(());
         }
-        if bfid == B::StringByte as u8 && nres == 1 && (nargs == 1 || nargs == 2) && self.b.trace.ty(args[0]) == IrType::String && (nargs == 1 || self.b.trace.ty(args[1]) == IrType::Number) && !crate::trace_flag!("LUAU_TRACE_NOSTRBYTE") {
+        if bfid == B::StringByte as u8 && nres == 1 && (nargs == 1 || nargs == 2) && self.b.trace.ty(args[0]) == IrType::String && (nargs == 1 || self.b.trace.ty(args[1]) == IrType::Number) && !fflags::TRACE_NOSTRBYTE.get() {
             // s:byte(i): one byte, inline (an index outside the string -
             // also a negative one - exits before the FASTCALL)
             self.guard_safeenv(clr);
@@ -2096,7 +2094,7 @@ impl Recorder {
             self.pending = Some((None, 0, call_at as u32 + 1, false));
             return Ok(());
         }
-        if bfid == B::Tostring as u8 && nres == 1 && nargs == 1 && self.b.trace.ty(args[0]) == IrType::Number && !crate::trace_flag!("LUAU_TRACE_NOTOSTR") {
+        if bfid == B::Tostring as u8 && nres == 1 && nargs == 1 && self.b.trace.ty(args[0]) == IrType::Number && !fflags::TRACE_NOTOSTR.get() {
             // tostring(number): formatted and interned directly
             self.guard_safeenv(clr);
             let v = self.b.emit(Op::NumToStr(args[0]), IrType::String);
@@ -2104,7 +2102,7 @@ impl Recorder {
             self.pending = Some((None, 0, call_at as u32 + 1, false));
             return Ok(());
         }
-        if bfid == B::Assert as u8 && (nres == 0 || nres == 1) && self.b.trace.ty(args[0]).tag().is_some() && self.b.trace.ty(args[0]) != IrType::Nil && !crate::trace_flag!("LUAU_TRACE_NOASSERT") {
+        if bfid == B::Assert as u8 && (nres == 0 || nres == 1) && self.b.trace.ty(args[0]).tag().is_some() && self.b.trace.ty(args[0]) != IrType::Nil && !fflags::TRACE_NOASSERT.get() {
             // assert(x): only a check (a false x exits before the FASTCALL:
             // the interpreter raises the error); its result is x
             self.guard_safeenv(clr);
@@ -2176,10 +2174,10 @@ impl Recorder {
             // (calls after a frame was popped: not inlined)
             return Err(AbortReason::UnsupportedControlFlow);
         }
-        if self.funcs.len() >= MAX_INLINE_DEPTH {
+        if self.funcs.len() >= fflags::TRACE_MAX_INLINE_DEPTH.get() as usize {
             return Err(AbortReason::UnsupportedControlFlow);
         }
-        if self.funcs.iter().any(|f| f.0 == p) && crate::trace_flag!("LUAU_TRACE_NORECINLINE") {
+        if self.funcs.iter().any(|f| f.0 == p) && fflags::TRACE_NORECINLINE.get() {
             // (recursion: the function's own traces run it)
             return Err(AbortReason::UnsupportedControlFlow);
         }
@@ -2320,7 +2318,7 @@ impl Recorder {
         }
         let cl = clvalue(fv);
         let p = Closure::proto(cl);
-        if (*p).is_vararg != 0 || self.funcs.len() >= MAX_INLINE_DEPTH {
+        if (*p).is_vararg != 0 || self.funcs.len() >= fflags::TRACE_MAX_INLINE_DEPTH.get() as usize {
             return Err(unsupported_type("metamethod call"));
         }
         // operands (tag guards pin the types: the metamethod choice)
@@ -2438,7 +2436,7 @@ impl Recorder {
             return Err(unsupported_type("metamethod is not a Lua function"));
         }
         let cl = clvalue(tm1);
-        if (*Closure::proto(cl)).is_vararg != 0 || self.funcs.len() >= MAX_INLINE_DEPTH {
+        if (*Closure::proto(cl)).is_vararg != 0 || self.funcs.len() >= fflags::TRACE_MAX_INLINE_DEPTH.get() as usize {
             return Err(unsupported_type("metamethod call"));
         }
         // the metamethod, from the first operand's metatable (guarded by
@@ -2574,14 +2572,14 @@ impl Recorder {
         for k in 0..nargs {
             args[k] = self.read(a + 1 + k, base)?;
         }
-        if bfid == luau_common::bytecode::BuiltinFunction::StringSub as u8 && nres == 1 && (nargs == 2 || nargs == 3) && self.b.trace.ty(args[0]) == IrType::String && args[1..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number) && !crate::trace_flag!("LUAU_TRACE_NOSTRSUB") {
+        if bfid == luau_common::bytecode::BuiltinFunction::StringSub as u8 && nres == 1 && (nargs == 2 || nargs == 3) && self.b.trace.ty(args[0]) == IrType::String && args[1..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number) && !fflags::TRACE_NOSTRSUB.get() {
             // s:sub(i, j): the substring directly
             let j = if nargs == 3 { args[2] } else { self.b.knum(-1.0) };
             let v = self.b.emit(Op::StrSub { s: args[0], i: args[1], j }, IrType::String);
             self.b.set_slot(a, v);
             return Ok(());
         }
-        if bfid == luau_common::bytecode::BuiltinFunction::StringByte as u8 && nres == 1 && (nargs == 1 || nargs == 2) && self.b.trace.ty(args[0]) == IrType::String && (nargs == 1 || self.b.trace.ty(args[1]) == IrType::Number) && !crate::trace_flag!("LUAU_TRACE_NOSTRBYTE") {
+        if bfid == luau_common::bytecode::BuiltinFunction::StringByte as u8 && nres == 1 && (nargs == 1 || nargs == 2) && self.b.trace.ty(args[0]) == IrType::String && (nargs == 1 || self.b.trace.ty(args[1]) == IrType::Number) && !fflags::TRACE_NOSTRBYTE.get() {
             // s:byte(i): one byte, inline (outside the string: exit at the
             // CALL)
             let snap = self.b.snapshot();
@@ -2713,7 +2711,7 @@ impl Recorder {
         let f = self.read(a, base)?;
         let snap = self.b.snapshot();
         self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
-        if nargs == 1 && nres == 1 && fp == crate::lbaselib::luaB_tostring as usize && (*base.add(a + 1)).tt == LUA_TNUMBER && !crate::trace_flag!("LUAU_TRACE_NOTOSTR") {
+        if nargs == 1 && nres == 1 && fp == crate::lbaselib::luaB_tostring as usize && (*base.add(a + 1)).tt == LUA_TNUMBER && !fflags::TRACE_NOTOSTR.get() {
             // tostring(number): formatted and interned directly (a number
             // has no __tostring)
             let x = self.read(a + 1, base)?;
@@ -2721,7 +2719,7 @@ impl Recorder {
             self.b.set_slot(a, v);
             return Ok(());
         }
-        if nargs == 1 && nres == 1 && (*base.add(a + 1)).tt == LUA_TSTRING && !crate::trace_flag!("LUAU_TRACE_NOSTRMAP") {
+        if nargs == 1 && nres == 1 && (*base.add(a + 1)).tt == LUA_TSTRING && !fflags::TRACE_NOSTRMAP.get() {
             let kind = if fp == crate::lstrlib::str_upper as usize {
                 Some(0)
             } else if fp == crate::lstrlib::str_lower as usize {
@@ -2738,7 +2736,7 @@ impl Recorder {
                 return Ok(());
             }
         }
-        if nargs == 0 && nres == 1 && fp == crate::lmathlib::math_random as usize && !crate::trace_flag!("LUAU_TRACE_NORANDOM") {
+        if nargs == 0 && nres == 1 && fp == crate::lmathlib::math_random as usize && !fflags::TRACE_NORANDOM.get() {
             // math.random(): the generator inline
             let state = std::ptr::addr_of_mut!((*(*self.l).global).rngstate) as usize;
             let v = self.b.emit(Op::Random { state }, IrType::Number);
@@ -2918,7 +2916,7 @@ impl Recorder {
                 }
             }
         }
-        let Some((caller, ra, nres, cont)) = site.filter(|_| !crate::trace_flag!("LUAU_TRACE_NODOWNREC")) else {
+        let Some((caller, ra, nres, cont)) = site.filter(|_| !fflags::TRACE_NODOWNREC.get()) else {
             // out of the recursion: the trace ends here (the hook runs the
             // RETURN natively)
             for i in 0..nret {
@@ -3169,7 +3167,7 @@ impl Recorder {
     /// value takes unrecorded up to the join (`skip_to`). Returns false
     /// (nothing emitted) when the branch isn't one of those.
     unsafe fn if_convert(&mut self, pc: u32, base: StkId) -> R<bool> {
-        if self.b.forced.is_some() || crate::trace_flag!("LUAU_TRACE_NOIFCONV") {
+        if self.b.forced.is_some() || fflags::TRACE_NOIFCONV.get() {
             return Ok(false);
         }
         // a dry run first: shape and types, nothing emitted
@@ -4117,7 +4115,7 @@ unsafe fn leaf_c(l: *mut lua_State, fp: usize) -> Option<bool> {
             }
             // (tostring / tonumber: Lua code only for a table's or
             // userdata's metamethods - leaf calls take no such argument)
-            if !crate::trace_flag!("LUAU_TRACE_NOLEAFTOSTRING") {
+            if !fflags::TRACE_NOLEAFTOSTRING.get() {
                 for name in ["tostring", "tonumber"] {
                     if let Some(v) = get_by_name(globals, name.as_bytes()) {
                         if (*v).tt == LUA_TFUNCTION && (*clvalue(v)).isC != 0 {

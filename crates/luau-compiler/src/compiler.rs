@@ -181,9 +181,6 @@ struct InlineFrame {
     return_jumps: Vec<usize>,
 }
 
-const INLINE_THRESHOLD: i32 = 25;
-const INLINE_THRESHOLD_MAX_BOOST: i32 = 300;
-const INLINE_DEPTH: usize = 5;
 const LOOP_UNROLL_THRESHOLD: i32 = 25;
 const LOOP_UNROLL_THRESHOLD_MAX_BOOST: i32 = 300;
 
@@ -1672,9 +1669,9 @@ impl<'a> Compiler<'a> {
                         target,
                         target_count,
                         mult_ret,
-                        INLINE_THRESHOLD,
-                        INLINE_THRESHOLD_MAX_BOOST,
-                        INLINE_DEPTH,
+                        luau_common::fflags::INLINE_THRESHOLD.get() as i32,
+                        luau_common::fflags::INLINE_THRESHOLD_MAX_BOOST.get() as i32,
+                        luau_common::fflags::INLINE_DEPTH.get() as usize,
                     )
                 {
                     return;
@@ -4373,8 +4370,8 @@ fn compile_or_throw(
         }
     }
     // (LUAU_COMPILE_TIME: time per phase, on stderr)
-    static TIMING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let timing = *TIMING.get_or_init(|| std::env::var_os("LUAU_COMPILE_TIME").is_some());
+    luau_common::fflags::initialize();
+    let timing = luau_common::fflags::COMPILE_TIME.get();
     let mut t0 = std::time::Instant::now();
     let mut phase = |name: &str| {
         if timing {

@@ -13,9 +13,9 @@ use crate::lstring::{luaS_free, luaS_resize};
 use crate::ltable::*;
 use crate::ltm::*;
 
-pub const LUAI_GCGOAL: i32 = 200;
+pub const LUAI_GCGOAL: i32 = luau_common::fflags::DEFAULT_GC_GOAL;
 pub const LUAI_GCSTEPMUL: i32 = 200;
-pub const LUAI_GCSTEPSIZE: i32 = 1;
+pub const LUAI_GCSTEPSIZE: i32 = luau_common::fflags::DEFAULT_GC_STEP_SIZE;
 
 pub const GCSpause: u8 = 0;
 pub const GCSpropagate: u8 = 1;

@@ -1,5 +1,6 @@
 //! Optional tracing-JIT diagnostics (`LUAU_TRACE_LOG`, `LUAU_TRACE_DUMP`).
 
+use luau_common::fflags;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -53,9 +54,9 @@ impl Event<'_> {
 /// (`LUAU_TRACE_LOG=2` also prints why recordings abort, after the stable
 /// fields)
 pub fn log(event: Event<'_>) {
-    if TraceConfig::global().log {
-        static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let verbose = *VERBOSE.get_or_init(|| std::env::var("LUAU_TRACE_LOG").is_ok_and(|v| v == "2"));
+    let level = fflags::TRACE_LOG.get();
+    if level != 0 {
+        let verbose = level == 2;
         let detail = match event {
             Event::TraceAbort { reason, .. } if verbose => match reason {
                 AbortReason::UnsupportedOpcode(d) | AbortReason::UnsupportedType(d) => format!(" detail={}", d.replace(' ', "_")),
@@ -101,7 +102,7 @@ pub(crate) fn dump_compiled_ir(trace: &Trace, proto_id: impl FnOnce() -> u32) ->
     let Some(dir) = TraceConfig::global().dump_dir.as_ref() else {
         return Ok(None);
     };
-    if crate::trace_flag!("LUAU_TRACE_DUMP_RAW") {
+    if fflags::TRACE_DUMP_RAW.get() {
         return Ok(None);
     }
     let Some((key, parent)) = DUMP_IDS.with_borrow_mut(|ids| {
@@ -136,7 +137,7 @@ pub fn dump_ir(trace: &Trace) -> io::Result<Option<PathBuf>> {
 }
 
 pub(crate) fn dump_raw_ir(trace: &Trace) -> io::Result<Option<PathBuf>> {
-    if TraceConfig::global().dump_dir.is_some() && crate::trace_flag!("LUAU_TRACE_DUMP_RAW") {
+    if TraceConfig::global().dump_dir.is_some() && fflags::TRACE_DUMP_RAW.get() {
         return dump_ir(trace);
     }
     Ok(None)
@@ -229,8 +230,7 @@ mod tests {
 /// `LUAU_TRACE_TIME=1`: time spent recording, optimizing and generating
 /// code, printed when the thread ends.
 pub fn timing() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LUAU_TRACE_TIME").is_some())
+    fflags::TRACE_TIME.get()
 }
 
 /// Nanoseconds spent: 0 recording, 1 optimizing, 2 generating code; 3
@@ -270,19 +270,8 @@ thread_local! {
     static TIME_REPORT: TimeReport = const { TimeReport };
 }
 
-/// Whether environment variable `$name` is set, looked up once (the
-/// lookup is slow on Windows: these sit on recording and exit paths).
-#[macro_export]
-macro_rules! trace_flag {
-    ($name:literal) => {{
-        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *F.get_or_init(|| std::env::var_os($name).is_some())
-    }};
-}
-
 pub fn counting() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LUAU_TRACE_COUNT").is_some())
+    fflags::TRACE_COUNT.get()
 }
 
 static COUNTERS: [[std::sync::atomic::AtomicU32; 2]; 32768] = [const { [const { std::sync::atomic::AtomicU32::new(0) }, const { std::sync::atomic::AtomicU32::new(0) }] }; 32768];

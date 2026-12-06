@@ -298,7 +298,7 @@ fn perlin(x: f32, y: f32, z: f32) -> f32 {
 }
 
 /// `FFlag::FixMathNoisePrecision` (off by default, like the reference CLI).
-pub static FIX_MATH_NOISE_PRECISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub use luau_common::fflags::FixMathNoisePrecision as FIX_MATH_NOISE_PRECISION;
 
 unsafe fn math_noise(L: *mut lua_State) -> i32 {
     let (mut nx, mut ny, mut nz) = (0, 0, 0);
@@ -309,7 +309,7 @@ unsafe fn math_noise(L: *mut lua_State) -> i32 {
     luaL_argexpected(L, ny != 0 || lua_isnoneornil(L, 2), 2, "number");
     luaL_argexpected(L, nz != 0 || lua_isnoneornil(L, 3), 3, "number");
     let (mut x, mut y, mut z) = (x, y, z);
-    if FIX_MATH_NOISE_PRECISION.load(std::sync::atomic::Ordering::Relaxed) {
+    if FIX_MATH_NOISE_PRECISION.get() {
         // fmod(v, 256), computed inline: v/256 and the product are exact, so
         // this equals fmod up to the sign of a zero result (perlin ignores it)
         let m = |v: f64| v - crate::lnumutils::luai_trunc(v * (1.0 / 256.0)) * 256.0;

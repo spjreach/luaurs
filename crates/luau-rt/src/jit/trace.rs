@@ -62,7 +62,7 @@ pub struct Trace {
     pub native: Option<super::compiler::CompiledTrace>,
     /// side exits taken by the compiled code since it was installed; a
     /// compiled trace that keeps failing its guards is dropped after
-    /// [`EXIT_STORM_LIMIT`](super::EXIT_STORM_LIMIT) of them so the loop is
+    /// [`EXIT_STORM_LIMIT`](luau_common::fflags::EXIT_STORM_LIMIT) of them so the loop is
     /// re-recorded for the current types
     pub side_exits: u32,
     /// last bytecode index of the loop body (exits past it left the loop)

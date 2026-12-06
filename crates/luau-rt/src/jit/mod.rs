@@ -33,6 +33,7 @@ mod tests;
 
 pub mod recorder;
 
+use luau_common::fflags;
 use crate::lobject::{lua_State, Proto, StkId};
 use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, OnceLock};
@@ -107,19 +108,6 @@ unsafe fn end_recording() {
 pub fn is_recording() -> bool {
     RECORDING.get()
 }
-
-/// Side exits a compiled trace may take before it is dropped and the loop
-/// is re-recorded for the current types (a guard that keeps failing would
-/// otherwise exit on every iteration - correct but slower than the
-/// interpreter).
-pub const EXIT_STORM_LIMIT: u32 = 16;
-
-/// An entry storm makes another recording of a large trace costly. If
-/// the trace repeatedly fails at entry, keep execution in the method JIT.
-const LARGE_STORM_TRACE: usize = 1024;
-
-/// Exits through one snapshot before a side trace is recorded from it.
-pub const HOTEXIT: u32 = 10;
 
 /// `exit_tries` of an exit whose side trace left the loop (a break /
 /// return path: the loop's normal end, not worth tracing or a storm).
@@ -317,7 +305,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
         // side-traced count toward the storm limit, which drops the trace
         // for a re-record.
         let (storm, resume, frames, side, top) = state::with(|s| {
-            let max_sides = if crate::trace_flag!("LUAU_TRACE_SIDES64") { 64 } else { 256 };
+            let max_sides = if fflags::TRACE_SIDES64.get() { fflags::MAX_SIDE_TRACES_REDUCED.get() } else { fflags::MAX_SIDE_TRACES.get() } as usize;
             let (nsides, root_end) = match s.traces.get(&key) {
                 Some(r) => (r.sides.len(), r.end_pc),
                 None => return (false, header, None, None, None),
@@ -341,7 +329,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             let mut count_storm = in_loop && !traceable && !loop_end_exit;
             if traceable {
                 t.exit_counts[k as usize] += 1;
-                if t.exit_counts[k as usize] >= HOTEXIT && !recording && !crate::trace_flag!("LUAU_TRACE_NOSIDE") {
+                if t.exit_counts[k as usize] >= fflags::HOTEXIT.get() as u32 && !recording && !fflags::TRACE_NOSIDE.get() {
                     t.exit_counts[k as usize] = 0;
                     t.exit_tries[k as usize] += 1;
                     side = Some((tag, k, pc));
@@ -349,7 +337,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             } else if !in_loop {
                 count_storm = false;
             }
-            if count_storm && crate::trace_flag!("LUAU_TRACE_STORMDBG") {
+            if count_storm && fflags::TRACE_STORMDBG.get() {
                 eprintln!("storm-exit frames={} header={} k0={} tries={} sides={}", !sn_frames_empty, pc == header, k == 0, tries, nsides);
             }
             let root = s.traces.get_mut(&key).unwrap();
@@ -367,7 +355,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
                 // Normal exits break a streak of exits that cannot be continued.
                 root.side_exits = 0;
             }
-            let storm = root.side_exits >= EXIT_STORM_LIMIT
+            let storm = root.side_exits >= fflags::EXIT_STORM_LIMIT.get() as u32
                 && (!timed || root.storm_cycles / u64::from(root.side_exits) < STORM_CYCLES);
             (storm, pc, frames.clone(), side.map(|x| (x, root.end_pc, frames.map(|f| f.frames).unwrap_or_default())), top)
         });
@@ -376,7 +364,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             debug::log(debug::Event::TraceAbort { id: id.0, pc: header, reason: &reason });
             state::with(|s| {
                 let expensive = !cycle_heuristics()
-                    && s.traces.get(&key).is_some_and(|root| root.insts.len() >= LARGE_STORM_TRACE);
+                    && s.traces.get(&key).is_some_and(|root| root.insts.len() >= fflags::LARGE_STORM_TRACE.get() as usize);
                 s.remove_root(key);
                 if expensive {
                     s.hot.disable(key);
@@ -597,24 +585,24 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
                 }
                 true
             });
-            if t.link.is_none() && n.body_entry != 0 && chain_ok && !crate::trace_flag!("LUAU_TRACE_NOBODY") && body_reentry_ok(&t, &reads, &phis, layout, mem) {
+            if t.link.is_none() && n.body_entry != 0 && chain_ok && !fflags::TRACE_NOBODY.get() && body_reentry_ok(&t, &reads, &phis, layout, mem) {
                 link_to = compiler::End::Root(n.body_entry);
                 if n.body_regs != 0 {
                     link_to = compiler::End::RootRegs(n.body_regs, n.body_entry);
                     t.regs_entry = n.phi_homes;
                 }
             }
-            if crate::trace_flag!("LUAU_TRACE_BODYDBG") {
+            if fflags::TRACE_BODYDBG.get() {
                 eprintln!("[BODY] side {:?} link={:?} body_entry={} layout={} mem={} ok={} reads={:?} phis={:?} last={:?}", side_of, t.link.is_some(), n.body_entry != 0, layout, mem, body_reentry_ok(&t, &reads, &phis, layout, mem), reads, phis, t.snapshots.last().map(|l| l.entries.iter().map(|e| e.slot).collect::<Vec<_>>()));
             }
         }
         // values the parent's exit leaves in registers: taken from there
         if let Some((ptag, k)) = side_of {
             let regs = state::with(|s| s.by_tag_mut(ptag).and_then(|p| p.exit_regs.get(k as usize).cloned())).unwrap_or_default();
-            if !regs.is_empty() && !crate::trace_flag!("LUAU_TRACE_NOINHERIT") {
+            if !regs.is_empty() && !fflags::TRACE_NOINHERIT.get() {
                 inherit_front(&mut t, &regs);
             }
-            if crate::trace_flag!("LUAU_TRACE_INHDBG") {
+            if fflags::TRACE_INHDBG.get() {
                 let loads = t.insts.iter().filter(|x| matches!(x.op, ir::instruction::Op::SLoad { .. })).count();
                 let unguarded = t.insts.iter().filter(|x| matches!(x.op, ir::instruction::Op::SLoad { guarded: false, .. })).count();
                 eprintln!("[INH] side of {:?}: parent regs {} loads {} unguarded {} inherited {}", side_of, regs.len(), loads, unguarded, t.inherit.len());
@@ -630,7 +618,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
         debug::TIMES[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if compiled.is_err() {
-        if crate::trace_flag!("LUAU_TRACE_FBDBG") {
+        if fflags::TRACE_FBDBG.get() {
             if let Err(e) = &compiled {
                 eprintln!("[FB] trace {} falls back: {}", id.0, e);
             }
@@ -674,7 +662,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
         }
     };
     // (LUAU_TRACE_ADDR=1: where each trace's code is, for profilers)
-    if crate::trace_flag!("LUAU_TRACE_ADDR") {
+    if fflags::TRACE_ADDR.get() {
         eprintln!("[ADDR] tag={} id={} pc={} side_of={:?} start={:#x} end={:#x}", t.tag, t.id.0, t.start_pc, t.side_of, native.entry, native.entry + native.size);
     }
     t.native = Some(native);
@@ -768,7 +756,7 @@ fn liveness(p: *mut Proto) -> Option<std::rc::Rc<Vec<crate::codegen::live::Mask>
 fn prune_dead_stores(t: &mut trace::Trace) {
     #[cfg(all(target_arch = "x86_64", windows))]
     {
-        if t.proto.is_null() || crate::trace_flag!("LUAU_TRACE_NOPRUNE") {
+        if t.proto.is_null() || fflags::TRACE_NOPRUNE.get() {
             return;
         }
         let Some(live) = liveness(t.proto) else { return };
@@ -789,7 +777,7 @@ fn prune_dead_stores(t: &mut trace::Trace) {
                 }
             }
         }
-        let calls = t.insts.iter().any(|x| matches!(x.op, Op::CallC { .. } | Op::CCall { .. } | Op::Concat { .. })) || (!t.sinks.is_empty() && !crate::trace_flag!("LUAU_TRACE_PRUNESINK"));
+        let calls = t.insts.iter().any(|x| matches!(x.op, Op::CallC { .. } | Op::CCall { .. } | Op::Concat { .. })) || (!t.sinks.is_empty() && !fflags::TRACE_PRUNESINK.get());
         for (k, sn) in t.snapshots.iter_mut().enumerate() {
             if !sn.frames.is_empty() || sn.top.is_some() || keep[k] || sn.stack_current || calls {
                 continue;
@@ -815,7 +803,7 @@ fn root_facts(t: &mut trace::Trace) {
             Op::HRef { .. } | Op::HSlot { .. } | Op::ASize(_) | Op::ABase(_) | Op::ARef { .. } => layout = true,
             // (metatable checks: only setmetatable or Lua code changes
             // those - see `body_reentry_ok`)
-            Op::TMeta { .. } | Op::GuardPlainTable { .. } if !crate::trace_flag!("LUAU_TRACE_METAMEM") => {}
+            Op::TMeta { .. } | Op::GuardPlainTable { .. } if !fflags::TRACE_METAMEM.get() => {}
             Op::XLoad { .. } | Op::TMeta { .. } | Op::ULoad { by_ref: true, .. } | Op::GuardFlag { .. } | Op::GuardPlainTable { .. } | Op::HMiss { .. } | Op::TGet { .. } | Op::TLen { .. } => mem = true,
             _ => {}
         }
@@ -916,10 +904,6 @@ thread_local! {
 /// cached entry handles them itself.
 const FAST_AFTER: u8 = 40;
 
-/// Iterations a numeric loop must have left for native code to enter its
-/// trace (or record one).
-const SHORT_TRIP: u32 = 32;
-
 /// A new hot counter for one compiled loop instruction (lives as long as
 /// the code).
 pub fn new_loop_counter() -> *mut u32 {
@@ -958,7 +942,7 @@ static LAST_RUN: Cell<u64> = Cell::new(u64::MAX);
 
 #[inline(always)]
 fn cycle_heuristics() -> bool {
-    crate::trace_flag!("LUAU_TRACE_CYCLES")
+    fflags::TRACE_CYCLES.get()
 }
 
 #[inline]
@@ -1060,8 +1044,7 @@ pub unsafe fn threaded_backedge(L: *mut lua_State, p: *mut Proto, header: u32, b
         TICK.with(|c| c.set(t - 1));
         return 0;
     }
-    static EVERY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    TICK.with(|c| c.set(*EVERY.get_or_init(|| std::env::var("LUAU_TRACE_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(16))));
+    TICK.with(|c| c.set(fflags::TRACE_TICK.get() as u32));
     if is_recording() {
         return 0;
     }
@@ -1143,8 +1126,7 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
         let left = ((limit - idx) / stepv).floor();
         // (LUAU_TRACE_SHORTTRIP=n: another threshold - 0 enters traces even
         // on a loop's last iteration, a stress test for exits)
-        static SHORT: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-        if left < *SHORT.get_or_init(|| std::env::var("LUAU_TRACE_SHORTTRIP").ok().and_then(|v| v.parse().ok()).unwrap_or(SHORT_TRIP as f64)) {
+        if left < fflags::TRACE_SHORTTRIP.get() {
             *ctr = 1024;
             return npc as usize;
         }
@@ -1411,7 +1393,7 @@ unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, 
     let (tag, k) = (((ex >> 16) & 0x7fff) as u16, ex & 0xffff);
     let end = END_EXIT.borrow().get(tag as usize).copied();
     if let (0, Some((ek, h, epc))) = (ex & 0x8000_0000, end) {
-        if ek == k && !crate::trace_flag!("LUAU_TRACE_NOFASTRET") {
+        if ek == k && !fflags::TRACE_NOFASTRET.get() {
             if let Some(pc) = Some(epc) {
                 let ci = (*L).ci;
                 let at = (*(*ci).p).code.add(pc as usize);
@@ -1468,7 +1450,7 @@ unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, 
 /// Side traces take over the stores of the values their parent's exit
 /// holds in registers (the exit stub then leaves them to the side trace).
 pub fn takeover() -> bool {
-    !crate::trace_flag!("LUAU_TRACE_NOINHERIT") && !crate::trace_flag!("LUAU_TRACE_NOTAKEOVER")
+    !fflags::TRACE_NOINHERIT.get() && !fflags::TRACE_NOTAKEOVER.get()
 }
 
 /// A trace run from native code took `ran` cycles: is it worth entering

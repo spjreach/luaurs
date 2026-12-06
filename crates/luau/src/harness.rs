@@ -87,7 +87,7 @@ unsafe fn lua_loadstring(L: *mut lua_State) -> i32 {
     let chunkname = if lua_isnoneornil(L, 2) { s.clone() } else { luaL_checklstring(L, 2).to_vec() };
     lua_setsafeenv(L, LUA_ENVIRONINDEX, 0);
     // luau_compile with null options: O1, debug level 1
-    let opts = CompileOptions { classes: unsafe { luau_rt::lvmutils::CLASSES_RUNTIME }, ..Default::default() };
+    let opts = CompileOptions { classes: luau_ast::parser::USER_DEFINED_CLASSES.get(), ..Default::default() };
     let bytecode = luau_compiler::compile_source(&s, opts);
     if luau_load(L, &chunkname, &bytecode, 0) == 0 {
         return 1;
@@ -1431,9 +1431,6 @@ pub fn run_conformance(path: &str) -> i32 {
         return 0;
     }
     let classes = name == "classes.luau" || name == "jit_inliner.luau";
-    unsafe {
-        luau_rt::lvmutils::CLASSES_RUNTIME = classes;
-    }
     luau_ast::parser::USER_DEFINED_CLASSES.store(classes, std::sync::atomic::Ordering::Relaxed);
     let verbose = std::env::var_os("LUAU_VERBOSE").is_some();
     let mut failed = false;
@@ -1490,7 +1487,7 @@ unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Resu
 
     let chunkname = format!("={}", name);
     let mut opts = test.opts.clone();
-    opts.classes = luau_rt::lvmutils::CLASSES_RUNTIME;
+    opts.classes = luau_ast::parser::USER_DEFINED_CLASSES.get();
     let bytecode = luau_compiler::compile_source(source, opts);
     let result = luau_load(L, chunkname.as_bytes(), &bytecode, 0);
     if result == 0 {

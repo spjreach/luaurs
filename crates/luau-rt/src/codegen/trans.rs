@@ -17,6 +17,7 @@
 //!   the stub leaves native code for the rest of the call and records type
 //!   feedback; the function is then recompiled for the types seen.
 
+use luau_common::fflags;
 use super::asm::{Asm, Cond, Label, R, X};
 use super::state::*;
 use super::x64::*;
@@ -2979,10 +2980,10 @@ unsafe fn record_carry(tr: &Tr, f: usize, insn: u32, live: &super::live::Mask, r
         if !ok {
             continue;
         }
-        if (t == TNUM || t == TVEC) && tr.st.x[r] != 0 && nx < CARRY_MAX {
+        if (t == TNUM || t == TVEC) && tr.st.x[r] != 0 && nx < fflags::CARRY_MAX.get() as usize {
             list.push((r, t));
             nx += 1;
-        } else if carry_in_g(t) && tr.st.g[r] != 0 && ng < CARRY_MAX_G && !dbg_off(1 << 20) {
+        } else if carry_in_g(t) && tr.st.g[r] != 0 && ng < fflags::CARRY_MAX_G.get() as usize && !dbg_off(1 << 20) {
             list.push((r, t));
             ng += 1;
         }
@@ -2998,8 +2999,7 @@ const CSE_UPVAL: u8 = 100;
 /// Debugging aid: `LUAU_CODEGEN_OFF` is a bit mask of translator features to
 /// disable (1 typed loads, 2 inline builtins, 4 table templates, 8 arithmetic).
 pub(super) fn dbg_off(bit: u32) -> bool {
-    static MASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *MASK.get_or_init(|| std::env::var("LUAU_CODEGEN_OFF").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) & bit != 0
+    fflags::CODEGEN_OFF.get() as u32 & bit != 0
 }
 
 thread_local! {
@@ -3174,13 +3174,6 @@ unsafe extern "sysv64" fn jit_fmod(a: f64, b: f64) -> f64 {
 /// Loop-carried registers: loop head -> (its FORNLOOP, [(register, tag)]).
 type CarryPlan = std::collections::HashMap<usize, (usize, Vec<(usize, u8)>)>;
 
-/// Most loop-carried registers kept in xmm registers per loop.
-const CARRY_MAX: usize = 6;
-/// Most loop-carried tables / integers kept in general-purpose registers
-/// per loop (`GP[0..3]`: the other three stay free for the body; carried
-/// ones are still spilled there when the body needs more).
-const CARRY_MAX_G: usize = 3;
-
 /// A carried value of type `t` lives in a general-purpose register (tables,
 /// integers); numbers and vectors in xmm registers.
 fn carry_in_g(t: u8) -> bool {
@@ -3220,7 +3213,7 @@ pub unsafe fn translate(p: *mut Proto, generic: bool, fb: &[(u32, u8, u8)]) -> O
     if rec.is_empty() || dbg_off(524288) {
         return Some(first);
     }
-    if std::env::var_os("LUAU_DBG_CARRY").is_some() {
+    if fflags::DBG_CARRY.get() {
         eprintln!("carry plan: {:?}", rec);
     }
     let mut unused = CarryPlan::new();
@@ -3393,7 +3386,7 @@ unsafe fn translate_pass(
     }
 
     let live = match super::live::analyze(code, n, &starts, &volatile) {
-        Some(l) if std::env::var_os("LUAU_CODEGEN_NOLIVE").is_none() => l,
+        Some(l) if !fflags::CODEGEN_NOLIVE.get() => l,
         _ => vec![super::live::ALL; n],
     };
     let jentry = entry.clone();
@@ -4178,7 +4171,7 @@ unsafe fn translate_pass(
         }
     }
     offs.push(Some(table_fixup as u32));
-    if std::env::var_os("LUAU_CODEGEN_DUMP").is_some() {
+    if fflags::CODEGEN_DUMP.get().is_some() {
         // every translated instruction's offset, for profiling
         let all: Vec<u32> = (0..n).map(|q| if tr.starts[q] && !skipped[q] && tr.a.is_bound(tr.labels[q]) { tr.a.label_offset(tr.labels[q]) } else { u32::MAX }).collect();
         LAST_OFFSETS.with(|c| *c.borrow_mut() = all);

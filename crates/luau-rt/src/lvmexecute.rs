@@ -166,13 +166,12 @@ pub unsafe fn luau_execute(L: *mut lua_State) {
     // (which runs the single-step interpreter just while recording);
     // without it, everything runs single-step so back edges are seen.
     let tracing = crate::jit::state::trace_enabled();
-    if tracing && !crate::jit::TRACE_HOOKS.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("LUAU_TRACE_NOTHREADED").is_none() {
+    if tracing && !crate::jit::TRACE_HOOKS.load(std::sync::atomic::Ordering::Relaxed) && !luau_common::fflags::TRACE_NOTHREADED.get() {
         crate::jit::TRACE_HOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // (LUAU_TRACE_THREADED: the threaded interpreter with tracing hooks even
     // without native code, to test that path)
-    static FORCE_THREADED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let force_threaded = *FORCE_THREADED.get_or_init(|| std::env::var_os("LUAU_TRACE_THREADED").is_some());
+    let force_threaded = luau_common::fflags::TRACE_THREADED.get();
     if (*L).singlestep || (tracing && !force_threaded && ENTER_STUB.load(std::sync::atomic::Ordering::Relaxed) == 0) {
         execute::<true>(L)
     } else {

@@ -49,11 +49,11 @@ pub static mut GLOBAL_OPTIONS: GlobalOptions = GlobalOptions { optimization_leve
 /// Compiles the function on top of the stack to native code when
 /// `--codegen` is on (like the reference CLI's `Luau::CodeGen::compile`).
 pub unsafe fn maybe_codegen(L: *mut lua_State) {
-    if GLOBAL_OPTIONS.codegen || std::env::var_os("LUAU_CODEGEN").is_some_and(|v| v == "1") {
+    if GLOBAL_OPTIONS.codegen || luau_common::fflags::CODEGEN.get() {
         #[cfg(all(target_arch = "x86_64", windows))]
         {
             let (ok, skipped) = luau_rt::codegen::compile_lazy(L, -1);
-            if std::env::var_os("LUAU_CODEGEN_STATS").is_some() {
+            if luau_common::fflags::CODEGEN_STATS.get() {
                 eprintln!("codegen: {} functions compiled, {} skipped", ok, skipped);
             }
         }
@@ -69,9 +69,9 @@ pub fn copts() -> CompileOptions {
         debug_level: g.debug_level,
         coverage_level: if g.coverage { 2 } else { 0 },
         // LUAU_TYPEINFO=0 matches `luau-compile -t0` (byte comparisons)
-        type_info_level: if std::env::var_os("LUAU_TYPEINFO").is_some_and(|v| v == "0") { 0 } else { 1 },
+        type_info_level: if luau_common::fflags::TYPEINFO_DISABLED.get() { 0 } else { 1 },
         vector_double: false,
-        classes: unsafe { luau_rt::lvmutils::CLASSES_RUNTIME },
+        classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
         ..Default::default()
     }
 }
@@ -380,6 +380,8 @@ fn display_help(argv0: &str) {
     println!("  --codegen: execute code using native code generation (the default where supported)");
     println!("  --no-codegen: execute code using the interpreter only");
     println!("  --profile[=N]: profile the code using N Hz sampling (default 10000) and output results to profile.out");
+    println!("  --fflags=<flags>: set comma-separated fast flags (name=value)");
+    println!("  --fflags-list: list fast flags and their defaults");
     println!("  --program-args,-a: declare start of arguments to be passed to the Luau program");
 }
 
@@ -416,15 +418,13 @@ fn repl_main(argv: Vec<String>) -> i32 {
             unsafe { GLOBAL_OPTIONS.debug_level = level as u8 };
         } else if a == "--coverage" {
             unsafe { GLOBAL_OPTIONS.coverage = true };
+        } else if a == "--fflags-list" {
+            luau_common::fflags::print_list();
+            return 0;
         } else if let Some(flags) = a.strip_prefix("--fflags=") {
-            // only the flags this port implements are recognized
-            for f in flags.split(',') {
-                if f == "DebugLuauUserDefinedClasses=true" || f == "DebugLuauUserDefinedClassesRuntime=true" {
-                    unsafe { luau_rt::lvmutils::CLASSES_RUNTIME = true };
-                    luau_ast::parser::USER_DEFINED_CLASSES.store(true, std::sync::atomic::Ordering::Relaxed);
-                } else if f == "FixMathNoisePrecision=true" {
-                    luau_rt::lmathlib::FIX_MATH_NOISE_PRECISION.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+            if let Err(error) = luau_common::fflags::set_cli_flags(flags) {
+                eprintln!("Error: {error}");
+                return 1;
             }
         } else if a == "--codegen" {
             unsafe { GLOBAL_OPTIONS.codegen = true };
@@ -450,6 +450,7 @@ fn repl_main(argv: Vec<String>) -> i32 {
             files.push(a.to_string());
         }
     }
+    luau_common::fflags::initialize();
     let program_args: Vec<String> = argv[program_args_at.min(argv.len())..].to_vec();
 
     // native code is the default wherever the JIT works
@@ -462,7 +463,7 @@ fn repl_main(argv: Vec<String>) -> i32 {
         return 1;
     }
     // LUAU_CODEGEN=0 forces the interpreter (test scripts)
-    let env_off = std::env::var_os("LUAU_CODEGEN").is_some_and(|v| v == "0");
+    let env_off = luau_common::fflags::CODEGEN_DISABLED.get();
     unsafe { GLOBAL_OPTIONS.codegen = !no_codegen && !env_off && jit_ok };
 
     if timetrace {

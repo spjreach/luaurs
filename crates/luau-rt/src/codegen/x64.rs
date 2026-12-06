@@ -18,6 +18,7 @@
 //!   by jumping to the interpreter handler; the interpreter re-enters native
 //!   code when it later resumes a function that has it.
 
+use luau_common::fflags;
 use super::asm::{Asm, Cond, Label, R, X};
 use crate::lobject::*;
 use crate::lvmexecute::{handler_address, native_call_c, NATIVE_EXIT, NATIVE_INTERP, NATIVE_LEAVE};
@@ -688,14 +689,12 @@ pub(super) fn node_has_key(a: &mut Asm, key: R, no: Label) {
 static FEEDBACK: std::sync::Mutex<Option<std::collections::HashMap<usize, (Vec<(u32, u8, u8)>, u32)>>> = std::sync::Mutex::new(None);
 /// `Proto::exectarget` bit: compiled with run-time type dispatch everywhere.
 const GENERIC_BIT: usize = 1 << 31;
-const MAX_RECOMPILES: u32 = 24;
 
 /// Loops (function, head instruction) whose registers must not be carried:
 /// their entry check failed (a speculated type did not hold).
 /// (Counted: the first failures usually come from code compiled before type
 /// feedback arrived; a loop is given up after `CARRY_TRIES`.)
 static NOCARRY: std::sync::Mutex<Option<std::collections::HashMap<(usize, usize), u32>>> = std::sync::Mutex::new(None);
-const CARRY_TRIES: u32 = 4;
 
 /// Register types seen at a loop head when its carried-register check failed.
 static CARRY_SEEN: std::sync::Mutex<Option<std::collections::HashMap<(usize, usize), Vec<u8>>>> = std::sync::Mutex::new(None);
@@ -711,7 +710,7 @@ pub(super) fn carry_disabled(p: *mut Proto, head: usize) -> bool {
         .ok()
         .and_then(|g| {
             g.as_ref().map(|s| {
-                s.get(&(p as usize, head)).copied().unwrap_or(0) >= CARRY_TRIES || s.get(&(p as usize, usize::MAX)).copied().unwrap_or(0) >= MAX_RECOMPILES
+                s.get(&(p as usize, head)).copied().unwrap_or(0) >= fflags::CARRY_TRIES.get() as u32 || s.get(&(p as usize, usize::MAX)).copied().unwrap_or(0) >= fflags::MAX_RECOMPILES.get() as u32
             })
         })
         .unwrap_or(false)
@@ -726,11 +725,11 @@ pub(super) unsafe extern "sysv64" fn on_carry_fail(p: *mut Proto, head: u64, L: 
         // MAX_RECOMPILES of them, no loop of it carries registers - a big
         // function with many loops recompiled once per loop otherwise)
         let total_key = (p as usize, usize::MAX);
-        if m.get(&total_key).copied().unwrap_or(0) >= MAX_RECOMPILES {
+        if m.get(&total_key).copied().unwrap_or(0) >= fflags::MAX_RECOMPILES.get() as u32 {
             return;
         }
         let n = m.entry((p as usize, head as usize)).or_insert(0);
-        if *n >= CARRY_TRIES {
+        if *n >= fflags::CARRY_TRIES.get() as u32 {
             return;
         }
         *n += 1;
@@ -943,7 +942,7 @@ pub(super) unsafe extern "sysv64" fn on_bail(p: *mut Proto, idx: u64, L: *mut lu
             }
         }
         e.1 += 1;
-        (e.0.clone(), e.1 > MAX_RECOMPILES)
+        (e.0.clone(), e.1 > fflags::MAX_RECOMPILES.get() as u32)
     };
     if generic {
         (*p).exectarget |= GENERIC_BIT;
@@ -982,7 +981,7 @@ unsafe fn build(p: *mut Proto, generic: bool, bailed: &[(u32, u8, u8)]) -> Optio
         }
     }
     let table_ptr = table.as_ptr();
-    if let Some(path) = std::env::var_os("LUAU_CODEGEN_DUMP") {
+    if let Some(path) = fflags::CODEGEN_DUMP.get() {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let name = if (*p).debugname.is_null() { "?".to_string() } else { String::from_utf8_lossy(crate::lobject::sbytes((*p).debugname)).into_owned() };
@@ -998,7 +997,7 @@ unsafe fn build(p: *mut Proto, generic: bool, bailed: &[(u32, u8, u8)]) -> Optio
     }
     // LUAU_CODEGEN_BIN=dir: raw machine code per function, for
     // `objdump -D -b binary -mi386:x86-64 --adjust-vma=<base>`
-    if let Some(dir) = std::env::var_os("LUAU_CODEGEN_BIN") {
+    if let Some(dir) = fflags::CODEGEN_BIN.get() {
         let name = if (*p).debugname.is_null() { "anon".to_string() } else { String::from_utf8_lossy(crate::lobject::sbytes((*p).debugname)).into_owned() };
         let path = std::path::Path::new(&dir).join(format!("{}_{}_{:x}.bin", name, (*p).linedefined, base));
         let _ = std::fs::write(path, &code);

@@ -57,7 +57,7 @@ pub fn compile(t: &Trace, end: End) -> Result<(CompiledTrace, CompiledExits), St
     {
         let code = unsafe { x64::compile(t, end)? };
         // (LUAU_TRACE_ASM=dir: the machine code, for a disassembler)
-        if let Some(dir) = std::env::var_os("LUAU_TRACE_ASM") {
+        if let Some(dir) = luau_common::fflags::TRACE_ASM.get() {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("trace-{}{}.bin", t.id.0, if t.side_of.is_some() { "s" } else { "" })), &code.bytes);
         }

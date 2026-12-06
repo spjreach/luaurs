@@ -132,3 +132,5 @@ mod tests {
         assert_eq!(insn::e(insn), 8388607);
     }
 }
+
+pub mod fflags;

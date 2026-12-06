@@ -13,6 +13,7 @@
 //! - metatables: when the body calls no `setmetatable` / Lua code;
 //! - the environment's safe flag: when the body calls no Lua code.
 
+use luau_common::fflags;
 use crate::jit::ir::types::IrType;
 use super::super::ir::instruction::{Op, Ref, SnapId};
 use super::super::recorder::set_snapshot;
@@ -22,8 +23,7 @@ use super::util::phi_back_refs;
 use luau_common::bytecode::BuiltinFunction as B;
 
 pub fn run(t: &mut Trace) -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var_os("LUAU_TRACE_NOHOISTG").is_some()) {
+    if fflags::TRACE_NOHOISTG.get() {
         return false;
     }
     let Some(loop_ref) = t.loop_ref else { return false };
@@ -65,7 +65,7 @@ pub fn run(t: &mut Trace) -> bool {
             Op::XLoad { .. } => !writes,
             Op::HRef { .. } | Op::ASize(_) | Op::HSlot { .. } | Op::ABase(_) | Op::ARef { .. } => !moves,
             // (a key's absence: only a store can add it)
-            Op::HMiss { .. } => !moves && !writes && !crate::trace_flag!("LUAU_TRACE_NOHMISSHOIST"),
+            Op::HMiss { .. } => !moves && !writes && !fflags::TRACE_NOHMISSHOIST.get(),
             // (stores into tables don't change metatables or the read-only
             // flag: only setmetatable / calls - table.freeze is one)
             Op::TMeta { .. } | Op::GuardPlainTable { .. } => !metas,
@@ -89,7 +89,7 @@ pub fn run(t: &mut Trace) -> bool {
     }
     // (passes after sinking must keep the sunk tables' states: these
     // don't, so not with any)
-    let keys = !crate::trace_flag!("LUAU_TRACE_NOMEMKEYS") && t.sinks.is_empty();
+    let keys = !fflags::TRACE_NOMEMKEYS.get() && t.sinks.is_empty();
     if changed && keys {
         // (hoisted copies of values computed before the loop already -
         // the same upvalue's table, its field addresses: one each)

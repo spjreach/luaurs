@@ -275,7 +275,8 @@ fn display_help(argv0: &str) {
     println!("  --vector-type=<name>: name of the vector type.");
     println!("  --only-parse: Only parse the input.");
     println!("  --parse-cst: Whether parser should parse CST in addition to AST.");
-    println!("  --fflags=<flags>: comma-separated list of fast flags to enable/disable (--fflags=true,false,LuauFlag1=true,LuauFlag2=false).");
+    println!("  --fflags=<flags>: set comma-separated fast flags (name=value)");
+    println!("  --fflags-list: list fast flags and their defaults");
 }
 
 fn traverse(dir: &str, files: &mut Vec<String>) {
@@ -415,12 +416,13 @@ fn real_main(argv: Vec<String>) -> i32 {
                 eprintln!("Error: filename missing for '--stats-file'.\n");
                 return 1;
             }
+        } else if a == "--fflags-list" {
+            luau_common::fflags::print_list();
+            return 0;
         } else if let Some(flags) = a.strip_prefix("--fflags=") {
-            for f in flags.split(',') {
-                if f == "DebugLuauUserDefinedClasses=true" {
-                    opts.copts.classes = true;
-                    luau_ast::parser::USER_DEFINED_CLASSES.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+            if let Err(error) = luau_common::fflags::set_cli_flags(flags) {
+                eprintln!("Error: {error}");
+                return 1;
             }
         } else if a.starts_with("--vector-lib=") || a.starts_with("--vector-ctor=") || a.starts_with("--vector-type=") {
             let (k, v) = a[2..].split_once('=').unwrap();
@@ -441,6 +443,8 @@ fn real_main(argv: Vec<String>) -> i32 {
         }
     }
 
+    luau_common::fflags::initialize();
+    opts.copts.classes = luau_common::fflags::DebugLuauUserDefinedClasses.get();
     if bytecode_summary && record != RecordStats::Function {
         eprintln!("'Error: Required '--record-stats=function' for '--bytecode-summary'.");
         return 1;

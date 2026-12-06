@@ -99,7 +99,7 @@ pub fn emit_store(a: &mut Asm, v: Sv) {
 pub fn store_vec_to(a: &mut Asm, base: R, off: i32, x: X) {
     static ONE16: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ONE16.get_or_init(|| {
-        std::arch::is_x86_feature_detected!("sse4.1") && std::env::var("LUAU_CODEGEN_OFF").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) & 262144 == 0
+        std::arch::is_x86_feature_detected!("sse4.1") && luau_common::fflags::CODEGEN_OFF.get() as u32 & 262144 == 0
     }) {
         // one 16-byte store with the tag in lane 3: the narrower loads that
         // read the slot back (x,y / z / tag word) all forward from it, and z

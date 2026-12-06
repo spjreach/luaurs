@@ -1,5 +1,6 @@
 //! Port of `VM/src/lstate.cpp`: global state and thread creation.
 
+use luau_common::fflags;
 use std::ptr;
 
 use crate::ldo::*;
@@ -136,6 +137,7 @@ pub unsafe fn lua_isthreadreset(L: *mut lua_State) -> i32 {
 
 /// `lua_newstate` with the default allocator.
 pub unsafe fn lua_newstate() -> *mut lua_State {
+    fflags::initialize();
     let lg: Box<LG> = Box::new(std::mem::zeroed());
     let lg = Box::into_raw(lg);
     let L = ptr::addr_of_mut!((*lg).l);
@@ -154,9 +156,9 @@ pub unsafe fn lua_newstate() -> *mut lua_State {
     (*g).totalbytes = std::mem::size_of::<LG>();
     (*g).memcatbytes[0] = std::mem::size_of::<LG>();
     (*g).gcstate = GCSpause;
-    (*g).gcgoal = LUAI_GCGOAL;
+    (*g).gcgoal = fflags::GC_GOAL.get() as i32;
     (*g).gcstepmul = LUAI_GCSTEPMUL;
-    (*g).gcstepsize = LUAI_GCSTEPSIZE << 10;
+    (*g).gcstepsize = (fflags::GC_STEP_SIZE.get() as i32) << 10;
     (*g).registry = TValue::NIL;
     (*g).pseudotemp = TValue::NIL;
     (*g).lastprotoid = 1;

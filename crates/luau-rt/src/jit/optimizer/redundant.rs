@@ -41,8 +41,7 @@ enum Kind {
 }
 
 pub fn run(t: &mut Trace) -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var_os("LUAU_TRACE_NOREDUNDANT").is_some()) {
+    if luau_common::fflags::TRACE_NOREDUNDANT.get() {
         return false;
     }
     let backs = phi_back_refs(t);

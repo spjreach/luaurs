@@ -103,7 +103,7 @@ impl JitState {
             },
             hotloop: config.hotloop,
             max_trace_len: config.max_trace_len,
-            max_traces: 1000,
+            max_traces: luau_common::fflags::MAX_TRACES.get() as usize,
             hot: HotCounters::default(),
             traces: HashMap::default(),
             next_id: 1,
@@ -254,7 +254,7 @@ pub fn trace_enabled() -> bool {
     match ENABLED_OVERRIDE.load(Ordering::Relaxed) {
         0 => false,
         1 => true,
-        _ => TraceConfig::global().enabled,
+        _ => luau_common::fflags::TRACE.get(),
     }
 }
 

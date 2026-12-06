@@ -45,9 +45,9 @@ Claude:
 
 ## FFlags: one typed flag registry (idea from the user, 2026-12-06)
 
-Today: `--fflags=` is parsed by the CLI, but only a couple of Luau FFlags exist (`DebugLuauUserDefinedClasses` in the parser, `FixMathNoisePrecision` in `lmathlib.rs`). The JIT has ~97 separate `LUAU_*` environment variables, each cached on its own (`trace_flag!`, `LUAU_CODEGEN_OFF` bitmask), and none can be set from the API or listed.
+The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pacing. Existing `LUAU_*` aliases are read at initialization. Explicit flag settings take precedence.
 
-- [ ] [sol] fflags-registry: `luau-common/src/fflags.rs`, one registry of typed flags (bool and int), each with a name, default, description and a class: **feature** (Luau's own FFlags, same names as C++ so `--fflags=LuauX=true` works the same), **tuning** (hot-loop thresholds, max trace length, carry limits, inlining limits), **debug** (dumps, logs, the `NO<PASS>` switches).
+- [x] [sol] fflags-registry: `luau-common/src/fflags.rs`, one registry of typed flags (bool and int), each with a name, default, description and a class: **feature** (Luau's own FFlags, same names as C++ so `--fflags=LuauX=true` works the same), **tuning** (hot-loop thresholds, max trace length, carry limits, inlining limits), **debug** (dumps, logs, the `NO<PASS>` switches).
   - Read once into static atomics: no environment lookups or locks in hot paths (most current flags already cache; keep it that way).
   - Set from the CLI (`--fflags=`, `--fflags-list`), from the embedding API (`luaurs::set_fflag(name, value)` before creating a state), and from the old `LUAU_*` variables as aliases, so tools and tests keep working.
   - Flags that can change program behaviour (anything but tuning/debug) are marked so: behaviour identical to C++ Luau stays the default.

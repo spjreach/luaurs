@@ -145,6 +145,8 @@ pub struct Luau {
     inner: Rc<Inner>,
 }
 
+pub use luau_common::fflags::set_fflag;
+
 impl Default for Luau {
     fn default() -> Self {
         Luau::new()
@@ -191,6 +193,7 @@ impl Luau {
         CompileOptions {
             optimization_level: self.inner.opts.optimization_level,
             debug_level: self.inner.opts.debug_level,
+            classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
             ..Default::default()
         }
     }

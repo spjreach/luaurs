@@ -12,6 +12,7 @@
 //! the end of the loop. Because homes never move, the exit code for a
 //! snapshot is the same at every guard that uses it: one stub per snapshot.
 
+use luau_common::fflags;
 use crate::codegen::asm::{Asm, Cond, Label, R, X};
 use crate::jit::ir::instruction::{Cmp, Op, Ref, SnapId};
 use crate::jit::ir::types::IrType;
@@ -234,7 +235,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             fusable[exit_need_raw(t, &deferred, &deferred_add, v).index()] = None;
             fusable[v.index()] = None;
         }
-        if crate::trace_flag!("LUAU_TRACE_NOAREFFUSE") {
+        if fflags::TRACE_NOAREFFUSE.get() {
             fusable.iter_mut().for_each(|f| *f = None);
         }
         fusable
@@ -312,8 +313,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     // (a side trace runs in its root's frame: the root's slots below)
     let spill_base = t.spill_base as usize;
     // (LUAU_TRACE_REGS=n: only n registers of each kind, to test spilling)
-    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let limit = *LIMIT.get_or_init(|| std::env::var("LUAU_TRACE_REGS").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX));
+    let limit = fflags::TRACE_REGS.get() as usize;
     let mut free_g: Vec<R> = GPRS.iter().take(limit).rev().copied().collect();
     let mut free_x: Vec<X> = XMMS.iter().take(limit).rev().map(|&x| X(x)).collect();
     // a side trace's entry values its parent's exit left in registers (see
@@ -542,7 +542,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
         }
     }
-    if crate::trace_flag!("LUAU_TRACE_HOMES") {
+    if fflags::TRACE_HOMES.get() {
         eprintln!("-- homes ({} insts)", n);
         for (i, h) in home.iter().enumerate() {
             if used[i] || *h != Home::None {
@@ -571,7 +571,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     // slot's type to another (only stores of that same type ran) - the
     // value alone is written
     let mut tag_known = vec![false; n];
-    if !crate::trace_flag!("LUAU_TRACE_NOTAGELIDE") {
+    if !fflags::TRACE_NOTAGELIDE.get() {
         // (one forward pass: the pointers loaded as numbers since the last
         // instruction that could change a slot's type)
         let mut loaded: luau_common::fasthash::HashSet<u32> = luau_common::fasthash::HashSet::default();
@@ -709,7 +709,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     }
     // (a frame has room for its function's own slots: the call checked;
     // a vararg function's base moved up after that)
-    let room = if !t.proto.is_null() && (*t.proto).is_vararg == 0 && !crate::trace_flag!("LUAU_TRACE_STACKCHK") { (*t.proto).maxstacksize as u32 } else { 0 };
+    let room = if !t.proto.is_null() && (*t.proto).is_vararg == 0 && !fflags::TRACE_STACKCHK.get() { (*t.proto).maxstacksize as u32 } else { 0 };
     if t.stack_need > room {
         a.load(R::Rax, R::R12, OFF_STACK_LAST);
         a.sub_rr(R::Rax, R::R13);
@@ -954,7 +954,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 store_value_tag(&mut a, &home, t, *v, p, 0, !tag_known[i])?;
             }
             Op::Select { cmp, a: x, b: y, t: tv, f: fv } => {
-                if let (Home::F(d), false, Cmp::Lt | Cmp::Le | Cmp::Nlt | Cmp::Nle | Cmp::Eq | Cmp::Ne) = (dst, crate::trace_flag!("LUAU_TRACE_BRSELECT"), cmp) {
+                if let (Home::F(d), false, Cmp::Lt | Cmp::Le | Cmp::Nlt | Cmp::Nle | Cmp::Eq | Cmp::Ne) = (dst, fflags::TRACE_BRSELECT.get(), cmp) {
                     // branchless: the condition as a mask (cmpsd's
                     // predicates treat NaN as the comparisons do), then a
                     // blend
@@ -1338,7 +1338,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let sr = g(*s)?;
                 let slow = a.label();
                 let done = a.label();
-                if !crate::trace_flag!("LUAU_TRACE_NOINLINECACHE") {
+                if !fflags::TRACE_NOINLINECACHE.get() {
                     a.mov_rr(R::Rax, sr);
                     a.shift64_ri(5, R::Rax, 4);
                     a.mov_ri64(R::Rcx, 0x9E37_79B9_7F4A_7C15);
@@ -1372,7 +1372,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let (sr, xi, xj) = (g(*s)?, f(*x)?, f(*y)?);
                 let slow = a.label();
                 let done = a.label();
-                if !crate::trace_flag!("LUAU_TRACE_NOINLINECACHE") {
+                if !fflags::TRACE_NOINLINECACHE.get() {
                     let bound = |r: Ref| match t.inst(r).op {
                         Op::KNum(n) => Some(crate::lvmexecute::d2i_trunc(n) as u32),
                         _ => None,
@@ -1429,7 +1429,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     a.mov_rr(d, R::Rax);
                 }
             }
-            Op::HNext { t: tb, i: ix, snap } if NODE_SIZE == 32 && !crate::trace_flag!("LUAU_TRACE_NOHNEXTINLINE") => {
+            Op::HNext { t: tb, i: ix, snap } if NODE_SIZE == 32 && !fflags::TRACE_NOHNEXTINLINE.get() => {
                 // the scan, inline: rdx the node, rax past the last one
                 let tr = g(*tb)?;
                 let ir = g(*ix)?;
@@ -1620,7 +1620,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 let slow = a.label();
                 let have = a.label();
                 let done = a.label();
-                if !crate::trace_flag!("LUAU_TRACE_NOTLENFAST") {
+                if !fflags::TRACE_NOTLENFAST.get() {
                     // the cached boundary b (lastfree < 0: -b) as
                     // luaH_getn's fast paths: still the border, or one past
                     // it (an append: the cache moves up)
@@ -1753,7 +1753,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     a.mov_rr32(d, R::Rax);
                 }
             }
-            Op::TGet { t: tb, k, .. } if t.ty(*k) == IrType::String && !crate::trace_flag!("LUAU_TRACE_NOSTRGET") => {
+            Op::TGet { t: tb, k, .. } if t.ty(*k) == IrType::String && !fflags::TRACE_NOSTRGET.get() => {
                 // a string key: the hash part's chain, inline (as
                 // luaH_getstr: interned strings compare by address)
                 let tb = g(*tb)?;
@@ -2375,7 +2375,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     // the same, with the PHIs' values already in their homes (a side
     // trace moves them there): only the pre-loop values come back
     let mut phi_homes: Vec<(u16, u8, u8, IrType)> = Vec::new();
-    let body_regs = if body_entry.is_some() && !crate::trace_flag!("LUAU_TRACE_NOREGENTRY") {
+    let body_regs = if body_entry.is_some() && !fflags::TRACE_NOREGENTRY.get() {
         let mut ok = true;
         for &(j, slot, twin) in &phi_loads {
             let ty = t.insts[j].ty;
@@ -2437,8 +2437,8 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     // block returning the exit's code (its number waits in EXIT_SLOT).
     // Without this every exit of a long trace re-stores everything before it.
     let nsnap = t.snapshots.len();
-    let chain_off = crate::trace_flag!("LUAU_TRACE_NOCHAIN");
-    let shared_exit = !crate::trace_flag!("LUAU_TRACE_NOSHAREDEXIT");
+    let chain_off = fflags::TRACE_NOCHAIN.get();
+    let shared_exit = !fflags::TRACE_NOSHAREDEXIT.get();
     let in_reg_of = |e: &crate::jit::snapshots::SnapEntry| -> bool {
         let ty = t.ty(e.value);
         ty.tag().is_some()
@@ -2769,7 +2769,7 @@ fn exact_reciprocal(v: f64) -> Option<f64> {
 /// The CPU has AVX (three-operand scalar arithmetic: no copies).
 fn avx() -> bool {
     static AVX: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *AVX.get_or_init(|| std::arch::is_x86_feature_detected!("avx") && !crate::trace_flag!("LUAU_TRACE_NOAVX"))
+    *AVX.get_or_init(|| std::arch::is_x86_feature_detected!("avx") && !fflags::TRACE_NOAVX.get())
 }
 
 /// d = x op y (scalar double), without clobbering x or y.
@@ -2899,7 +2899,7 @@ fn store_entries(a: &mut Asm, home: &[Home], t: &Trace, entries: &[crate::jit::s
         }
         let ty = t.ty(e.value);
         let disp = e.slot as i32 * TV;
-        let plain = matches!(home[e.value.index()], Home::F(_) | Home::G(_)) && ty != IrType::Vector && !crate::trace_flag!("LUAU_TRACE_NOTAGRUN");
+        let plain = matches!(home[e.value.index()], Home::F(_) | Home::G(_)) && ty != IrType::Vector && !fflags::TRACE_NOTAGRUN.get();
         if !plain {
             store_value(a, home, t, e.value, R::R13, disp)?;
             rax = None;
