@@ -173,6 +173,58 @@ unsafe fn report_error(L: *mut lua_State, status: i32) -> String {
     error
 }
 
+// ---------------------------------------------------------------------------
+// --coverage: the functions each loaded file defines, written as lcov to
+// coverage.out at exit (as C++ Luau's CLI/src/Coverage.cpp)
+
+static mut COVERAGE_REFS: Vec<i32> = Vec::new();
+
+unsafe fn coverage_track(L: *mut lua_State, funcindex: i32) {
+    let r = lua_ref(L, funcindex);
+    (*std::ptr::addr_of_mut!(COVERAGE_REFS)).push(r);
+}
+
+unsafe fn coverage_dump(L: *mut lua_State, path: &str) {
+    let L = lua_mainthread(L);
+    let refs = &*std::ptr::addr_of!(COVERAGE_REFS);
+    let mut out: Vec<u8> = b"TN:\n".to_vec();
+    for &r in refs {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, r);
+        let mut ar = luau_rt::ldebug::lua_Debug::default();
+        luau_rt::ldebug::lua_getinfo(L, -1, b"s", &mut ar);
+        out.extend_from_slice(b"SF:");
+        out.extend_from_slice(&ar.short_src);
+        out.push(b'\n');
+        luau_rt::ldebug::lua_getcoverage(L, -1, &mut |function, linedefined, depth, hits| {
+            let name = if depth == 0 {
+                "<main>".to_string()
+            } else {
+                match function {
+                    Some(f) => format!("{}:{}", String::from_utf8_lossy(f), linedefined),
+                    None => format!("<anonymous>:{}", linedefined),
+                }
+            };
+            out.extend_from_slice(format!("FN:{},{}\n", linedefined, name).as_bytes());
+            if let Some(&h) = hits.iter().find(|&&h| h != -1) {
+                out.extend_from_slice(format!("FNDA:{},{}\n", h, name).as_bytes());
+            }
+            for (i, &h) in hits.iter().enumerate() {
+                if h != -1 {
+                    out.extend_from_slice(format!("DA:{},{}\n", i, h).as_bytes());
+                }
+            }
+        });
+        out.extend_from_slice(b"end_of_record\n");
+        lua_pop(L, 1);
+    }
+    if std::fs::write(path, &out).is_err() {
+        eprintln!("Error opening coverage {}", path);
+        return;
+    }
+    println!("Coverage dump written to {} ({} functions)", path, refs.len());
+    flush_stdout();
+}
+
 unsafe fn run_file(name: &str, GL: *mut lua_State, program_args: &[String], repl: bool) -> bool {
     let Some(source) = get_file_path(name).and_then(|p| std::fs::read(p).ok()) else {
         eprintln!("Error opening {}", name);
@@ -202,6 +254,9 @@ unsafe fn run_file(name: &str, GL: *mut lua_State, program_args: &[String], repl
 
     let status = if luau_load(L, chunkname.as_bytes(), &bytecode, 0) == 0 {
         maybe_codegen(L);
+        if GLOBAL_OPTIONS.coverage {
+            coverage_track(L, -1);
+        }
         for a in program_args {
             lua_pushstring(L, a);
         }
@@ -317,7 +372,7 @@ fn display_help(argv0: &str) {
     println!("When file list is omitted, an interactive REPL is started instead.");
     println!();
     println!("Available options:");
-    println!("  --coverage: collect code coverage while running the code");
+    println!("  --coverage: collect code coverage while running the code and output results to coverage.out");
     println!("  -h, --help: Display this usage message.");
     println!("  -i, --interactive: Run an interactive REPL after executing the last script specified.");
     println!("  -O<n>: compile with optimization level n (default 1, n should be between 0 and 2).");
@@ -445,6 +500,9 @@ fn repl_main(argv: Vec<String>) -> i32 {
         if profile != 0 {
             luaprof::stop();
             luaprof::dump("profile.out");
+        }
+        if GLOBAL_OPTIONS.coverage {
+            coverage_dump(L, "coverage.out");
         }
         lua_close(L);
         if failed != 0 {

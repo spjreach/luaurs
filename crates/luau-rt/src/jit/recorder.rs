@@ -820,7 +820,13 @@ impl Recorder {
             self.cmp_fix = Some((pc + len, (pc as i64 + 1 + d_of(insn) as i64) as u32, Vec::new()));
         }
 
-        if o(O::Nop) || o(O::Coverage) || o(O::Jump) || o(O::JumpX) {
+        if o(O::Coverage) {
+            // (each COVERAGE counts its hits in the instruction itself: a
+            // trace would skip the count, so code compiled with coverage
+            // runs in the interpreter and the method JIT, which count)
+            return Err(AbortReason::UnsupportedOpcode("COVERAGE"));
+        }
+        if o(O::Nop) || o(O::Jump) || o(O::JumpX) {
             // (the interpreter follows the jump; the trace just continues)
         } else if o(O::LoadNil) {
             let v = self.b.knil();
