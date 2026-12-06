@@ -35,7 +35,8 @@ Claude:
 - [x] Method JIT keeps tables, integers and the numeric-for index (as an exact u32) in registers across iterations (`8d0b082`/`33a40fa`). Against the previous build: scimark 0.81, matrixmult 0.87, n-body 0.92, blake2b_bit32 0.83, fannkuch 0.95; broad set (51 benchmarks) neutral elsewhere. Tests: `jit_carry_gp.lua`, `jit_carry_index.lua`. This is the "int64 loop variables in registers" item.
 - [x] `--coverage` tracks required modules; more deopt/fallback tests (`jit_deopt2.lua`); CI runs the tracing suite on Windows (no C++ there: fuzzer skipped); tracing-JIT profiling switches documented in `tools/README.md`, winprof attributes trace samples itself; `tools/benchmarks/many.lua` in the repo.
 - [x] 222-benchmark run (method JIT, before the carrying change): 162 of 231 tests faster than C++, 49 slower (148 wins / 35 losses beyond 3%).
-- [ ] [open] Rerun the 222 benchmarks (method JIT and `LUAU_TRACE=1`, the traced pass was stopped) and refresh the README count.
+- [x] Rerun after carrying (2026-12-06, binary of `33a40fa`): method JIT 163 faster / 44 slower / 26 even over 233 rows, geomean 0.79 (the old parser in `benchrep.sh` also turned some timing samples into extra rows; sol's `5dfd866` fixed that). The rows that looked worse (`string.gsub` short string 1.14, `table.find` 1.21, mandel 1.15) are code layout of that one binary: interleaved A/B of the pre-carrying build against `main` at `5dfd866`, 8 pairs: gsub 0.998, table.find 1.000, numbers 1.004, mandel 0.990, scimark 0.945, matrixmult 0.815.
+- [ ] [Claude] Clean rerun on `main` with the fixed `benchrep.sh` when the machine is quiet, then refresh the README count.
 - [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
 - [ ] [sol] metamethod-call: metatable arithmetic 1.12-1.15x C++: profile shows the cost spread over the metamethod call path (`callTMres` 35%, `native_enter`/`native_return` 16%).
 - [ ] [sol] table-find: `table.find` over numbers 1.12x: the time is in the array scan; a branch-free scan was slower (5.0 vs 4.7 ms), keep the current one.
@@ -89,10 +90,10 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
   - Either is a multi-day change. Require identical IR on n-body and fannkuch, plus the full suite.
 - [x] I64 ops with a constant first operand compile (see the top of this list).
 - [x] Trace selection is deterministic: binary-trees and spectral-norm each gave one dump in 12 of 12 runs (addresses normalised, hex and decimal), with the machine under load.
-- [ ] [open] Check that the 1024-instruction storm cut-off (`LARGE_STORM_TRACE` in `jit/mod.rs`) isn't too eager on bigger programs: the 222-benchmark run with `LUAU_TRACE=1` will show it.
+- [ ] [Claude] Fix the tracing JIT's bad cases from the 2026-12-06 run (`LUAU_TRACE=1`, 203 of 233 rows before the PC was switched off): 137 faster than C++, 60 slower. Worst, against C++: `murmur128_int64` 22.9x, `xxh64_int64` 10.3x, `stinky-richards` 7.5x, `vector: create` 7.4x, voxelgen 7.3x, `SqrtSum: ^0.5` 6.9x, pcmmix 6.8x, `sha512_bit32` 5.7x, ack 4.9x, `TableMarshal: {...}` / `{n=select,...}` 3.7-3.8x, `charonvg-rgba` 2.9x, `sha512_int64` 2.4x, also zef 1.43, `GC: Boehm tree` 1.20, vibechess 1.13. These are far beyond trace-build cost: likely trace thrashing or a missing fallback to the method JIT. Whether the `LARGE_STORM_TRACE` cut-off is involved is part of this.
 - [ ] [open] Exit stubs still generated per exit: sunk-table exits (`materialize`), the interrupt exit and deferred conversions.
 - [ ] [open] Keep `int64` loop variables in registers across iterations (README roadmap).
-- [ ] [open] Decide whether the tracing JIT can be on by default: the full suite plus the 222-benchmark run with `LUAU_TRACE=1`, with no regressions against the method JIT.
+- [x] Tracing JIT on by default? **No, not yet** (2026-12-06 run, above): it stays opt-in until the bad cases are fixed and a full run shows no regressions against the method JIT.
 
 ## 3. Everyday operations against LuaJIT (ns per operation)
 
