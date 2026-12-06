@@ -120,6 +120,7 @@ pub struct Code {
     pub reserved: u32,
     /// see `Trace::exit_regs`
     pub exit_regs: Vec<Vec<(u16, u8, u8)>>,
+    pub exit_numbers: Vec<Vec<(u64, u8)>>,
 }
 
 /// Compiles `t`. Fails (cleanly) on anything the backend doesn't handle yet.
@@ -331,6 +332,26 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             forced[i] = Some(Home::G(free_g.remove(k)));
         }
     }
+    if let Some((tag, exit)) = t.side_of.filter(|_| crate::jit::takeover()) {
+        let numbers = crate::jit::state::with(|state| {
+            state.by_tag_mut(tag).and_then(|parent| parent.exit_numbers.get(exit as usize).cloned())
+        }).unwrap_or_default();
+        // These registers are reserved immediately, but calls only save
+        // values after their definition. Inherit within the call-free prefix.
+        let prefix = t.insts.iter().take_while(|inst| inst.is_const() || matches!(inst.op, Op::SLoad { .. } | Op::Nop));
+        for (i, inst) in prefix.enumerate() {
+            let Op::KNum(n) = inst.op else { continue };
+            if !used[i] {
+                continue;
+            }
+            if let Some(&(_, reg)) = numbers.iter().find(|&&(bits, _)| bits == n.to_bits()) {
+                if let Some(k) = free_x.iter().position(|x| x.0 == reg) {
+                    forced[i] = Some(Home::F(free_x.remove(k)));
+                }
+            }
+        }
+    }
+
     // (inherited values that didn't get their parent's register: filled
     // in from it at the start - computed once homes are known, below)
     let inherit_rest: Vec<(usize, u8, u8)> = t.inherit.iter().map(|&(i, k, r)| (i as usize, k, r)).filter(|&(i, _, _)| i < n && forced[i].is_none() && matches!(t.insts[i].op, Op::SLoad { guarded: false, .. }) && (0..i).all(|j| matches!(t.insts[j].op, Op::SLoad { .. } | Op::Nop))).collect();
@@ -2590,7 +2611,32 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 .collect()
         })
         .collect();
-    Ok(Code { bytes: a.code, reentry, body_entry, body_regs, phi_homes: Box::leak(phi_homes.into_boxed_slice()), reserved: reserved as u32, exit_regs })
+    let mut exit_numbers = Vec::new();
+    if loop_at != usize::MAX && crate::jit::takeover() {
+        let numbers: Vec<_> = (0..loop_at).filter_map(|i| match (&t.insts[i].op, home[i]) {
+            (Op::KNum(n), Home::F(x)) if last[i] == END => Some((n.to_bits(), x.0)),
+            _ => None,
+        }).collect();
+        if !numbers.is_empty() {
+            // The loop entry has loaded these constants. Exclude exits also
+            // used by the pre-roll, and all exits that may call helpers.
+            let mut first_user = vec![n; nsnap];
+            for (i, inst) in t.insts.iter().enumerate() {
+                if let Some(snap) = inst.snapshot() {
+                    let first = &mut first_user[snap.0 as usize];
+                    *first = (*first).min(i);
+                }
+            }
+            exit_numbers = (0..nsnap).map(|k| {
+                if k != 0 && first_user[k] > loop_at && first_user[k] < n && chain_split[k] == Some(true) {
+                    numbers.clone()
+                } else {
+                    Vec::new()
+                }
+            }).collect();
+        }
+    }
+    Ok(Code { bytes: a.code, reentry, body_entry, body_regs, phi_homes: Box::leak(phi_homes.into_boxed_slice()), reserved: reserved as u32, exit_regs, exit_numbers })
 }
 
 /// 1/v when v is a power of two whose reciprocal is a normal double.

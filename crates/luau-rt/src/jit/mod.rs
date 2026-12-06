@@ -630,8 +630,9 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
     }
     t.fallback = None;
     let native = match compiled {
-        Ok((n, regs)) => {
-            t.exit_regs = regs;
+        Ok((n, exits)) => {
+            t.exit_regs = exits.registers;
+            t.exit_numbers = exits.numbers;
             n
         }
         Err(e) => {
