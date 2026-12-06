@@ -1,0 +1,8 @@
+9386323
+hello
+3936102908
+-100	99	2002
+20000
+12478950
+847600
+false	./tools/tc/builtins.lua:58: invalid argument #1 to 'byte' (string expected, got nil)

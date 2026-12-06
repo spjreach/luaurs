@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+: "${LUAU_REF:?Set LUAU_REF to the C++ Luau executable}"
+case $(uname -s) in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *) echo "The trace matrix requires Windows PowerShell." >&2; exit 2 ;;
+esac
+temp=$(mktemp -d)
+trap 'rm -f -- "$temp/stdout" "$temp/stdout.err" "$temp/result" "$temp/fuzz"; rmdir -- "$temp"' EXIT
+runner=$(cygpath -aw tools/safe_run.ps1)
+out=$(cygpath -aw "$temp/stdout")
+failed=0
+count=0
+for case in strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache; do
+    script="tools/tc/$case.lua"
+    for regs in 99 1; do
+        for hot in 56 2 1; do
+            count=$((count + 1))
+            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_REGS=$regs LUAU_TRACE_HOTLOOP=$hot \
+                powershell -NoProfile -ExecutionPolicy Bypass -File "$runner" -Script "$script" -Out "$out") ||
+                [[ $result != "exit 0" && $result != "exit 1" ]] ||
+                ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
+                echo "$case BAD regs=$regs hotloop=$hot ($result)" >&2
+                failed=$((failed + 1))
+            fi
+        done
+    done
+done
+echo "matrix: $((count - failed))/$count passed"
+[[ $failed = 0 ]]
+
+sweep() {
+    if ! bash sweep.sh > "$temp/result" 2>&1; then
+        cat "$temp/result"
+        return 1
+    fi
+    grep -x '=== 59 passed, 0 failed ===' "$temp/result"
+}
+for hot in 56 2 1; do LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=$hot sweep; done
+LUAU_TRACE=1 LUAU_TRACE_REGS=2 sweep
+sweep
+for hot in 56 2 1; do
+    LUAU_TRACE_HOTLOOP=$hot TRACE=1 bash tools/jitdiff.sh
+    LUAU_TRACE_HOTLOOP=$hot TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
+done
+LUAU_TRACE_REGS=1 TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
+for seed in 11 22 33 44 55 66; do
+    if ! PYTHONIOENCODING=utf-8 timeout 900 python tools/fuzz/fuzz.py --seed "$seed" \
+        --count 100 --trace --trace-hotloop 2 > "$temp/fuzz" 2>&1; then
+        cat "$temp/fuzz"
+        exit 1
+    fi
+    tr -d '\r' < "$temp/fuzz" | grep -x "=== 100 generated, 0 mismatch(es), seed=$seed"
+done
+if cargo test --release; then
+    echo "cargo test exit 0"
+else
+    status=$?
+    echo "cargo test exit $status"
+    exit "$status"
+fi

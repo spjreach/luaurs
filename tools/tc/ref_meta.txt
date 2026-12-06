@@ -1,0 +1,4 @@
+-0.2102954969790003
+-250000
+50015000	10000
+false	./tools/tc/meta.lua:3: attempt to index number with 're'

@@ -1,0 +1,6 @@
+677788
+false	./tools/tc/inl.lua:5: invalid argument #2 to 'rep' (number expected, got string)
+false	./tools/tc/inl.lua:8: attempt to concatenate string with table
+10000	9993
+2000
+false	./tools/tc/inl.lua:17: attempt to modify a readonly table

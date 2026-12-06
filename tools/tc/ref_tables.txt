@@ -1,0 +1,7 @@
+100000	200000
+5000050000
+10000300000
+399930014
+5000
+false	./tools/tc/tables.lua:42: table index is nil
+false	./tools/tc/tables.lua:47: table index is NaN

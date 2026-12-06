@@ -1,0 +1,8 @@
+501	-248	false	true
+1.5	1.75	false	true
+2	1.5	false	true
+301	-148	false	true
+6342
+262200
+1000	false
+10	300	600	true
