@@ -458,6 +458,16 @@ impl Asm {
     pub fn movsd_load(&mut self, dst: X, base: R, disp: i32) {
         self.sse_rm(0xf2, 0x10, dst, base, disp);
     }
+    /// movsd dst, [rip + label]
+    pub fn movsd_label(&mut self, dst: X, label: Label) {
+        self.byte(0xf2);
+        self.rex(false, dst.0, 0, 0, false);
+        self.byte(0x0f);
+        self.byte(0x10);
+        self.byte(((dst.0 & 7) << 3) | 5);
+        self.fixups.push((self.pos(), label));
+        self.dword(0);
+    }
     pub fn movsd_store(&mut self, base: R, disp: i32, src: X) {
         self.sse_rm(0xf2, 0x11, src, base, disp);
     }
