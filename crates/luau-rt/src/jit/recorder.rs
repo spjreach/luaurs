@@ -2116,6 +2116,13 @@ impl Recorder {
             self.pending = Some((None, 0, call_at as u32 + 1, false));
             return Ok(());
         }
+        if method_jit_inlines(bfid) && !fflags::TRACE_KEEPBUILTINS.get() {
+            // a bit32 / integer / buffer / vector builtin the trace could only
+            // call (~10 ns each) while the method JIT compiles it inline: the
+            // loop is left to the method JIT (murmur128_int64 ran 37x slower
+            // traced)
+            return Err(unsupported_type("builtin the method JIT inlines"));
+        }
         self.guard_safeenv(clr);
         let buf = Box::leak(vec![0u64; 8].into_boxed_slice()).as_mut_ptr() as usize;
         let snap = self.b.snapshot();
@@ -3834,6 +3841,15 @@ pub struct Capture {
 fn math1_supported(bfid: u8) -> bool {
     use luau_common::bytecode::BuiltinFunction as B;
     [B::MathSqrt, B::MathFloor, B::MathCeil, B::MathAbs].iter().any(|&b| b as u8 == bfid)
+}
+
+/// Builtins of the bit32, integer and buffer libraries, and vector.create
+/// (when not of numbers): the method JIT compiles them inline, a trace can
+/// only call them. (vector.dot / magnitude are left to traces: n-body-vector
+/// ran 1.85x slower without its trace.)
+fn method_jit_inlines(bfid: u8) -> bool {
+    let name = builtin_name(bfid);
+    name == "builtin:Vector" || ["builtin:Bit32", "builtin:Integer", "builtin:Buffer"].iter().any(|p| name.starts_with(p))
 }
 
 pub(crate) fn remap_operands(op: &mut Op, rm: &dyn Fn(Ref) -> Ref) {

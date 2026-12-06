@@ -412,6 +412,8 @@ registry! {
         Debug, "LUAU_TRACE_NOREGENTRY", "Disable register entry";
     TRACE_NOSHAREDEXIT: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Debug, "LUAU_TRACE_NOSHAREDEXIT", "Disable shared exit stubs";
+    TRACE_KEEPBUILTINS: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
+        Debug, "LUAU_TRACE_KEEPBUILTINS", "Trace loops that call bit32/integer/buffer/vector builtins (as calls) instead of leaving them to the method JIT";
     TRACE_NOSIDE: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Debug, "LUAU_TRACE_NOSIDE", "Disable side tracing";
     TRACE_NOSTRBYTE: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
