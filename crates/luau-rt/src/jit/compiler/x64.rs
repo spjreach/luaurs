@@ -279,7 +279,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 }
                 used[i] = true;
             }
-            Op::ARef { t: tb, idx } if fused_add[idx.index()].is_some() => {
+                Op::ARef { t: tb, idx } if fused_add[idx.index()].is_some() => {
                 // (the fused add's operand is read here instead)
                 touch(tb, i, &mut last, &mut used);
                 touch(fused_add[idx.index()].unwrap().0, i, &mut last, &mut used);
@@ -582,6 +582,54 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         inherited_moved[i] = true;
     }
 
+    // Keep L->global in a callee-saved register that is unused from Loop
+    // onward. Pre-roll values can use it up to the initial PHI moves.
+    // Liveness includes every value needed to restore a side exit.
+    let loop_global = if end == End::Loop {
+        [R::Rbx, R::Rbp, R::R14, R::R15].into_iter()
+            .find(|&reg| {
+                !home.iter().enumerate().any(|(i, &h)| h == Home::G(reg) && (i >= loop_at || last[i] >= loop_at))
+            })
+    } else {
+        None
+    };
+
+    // With an immediately following numeric load, the address register
+    // can hold the doubled index. Both parts of the guarded load then use
+    // the base and scaled index directly, with no intervening instructions
+    // changing either register.
+    let scaled_load = |p: Ref| -> Option<(R, R, i32)> {
+        let i = p.index();
+        let Op::ARef { t: base, idx } = t.insts[i].op else { return None };
+        if i <= loop_at || t.ty(base) != IrType::Ptr {
+            return None;
+        }
+        let (Home::G(base), Home::G(index)) = (home[base.index()], home[i]) else { return None };
+        let load = last[i];
+        if load <= i || load >= n || base == index || !matches!(home[load], Home::F(_)) {
+            return None;
+        }
+        if t.insts[load].ty != IrType::Number
+            || !matches!(t.insts[load].op, Op::XLoad { p: q, .. } if q == p)
+            || t.insts[i + 1..load].iter().any(|inst| !matches!(inst.op, Op::Nop))
+        {
+            return None;
+        }
+        let disp = fused_add[idx.index()].map_or(0, |(_, offset)| offset * TV);
+        Some((base, index, disp))
+    };
+
+    // A loop-live numeric constant supplies the unused high lane, letting
+    // AVX convert counters without clearing the destination each time.
+    let conversion_upper = if end == End::Loop && avx() {
+        (0..loop_at).find_map(|i| match (&t.insts[i].op, home[i]) {
+            (Op::KNum(_), Home::F(x)) if last[i] == END => Some(x),
+            _ => None,
+        })
+    } else {
+        None
+    };
+
     // ---- emission -------------------------------------------------------
     let mut a = Asm::new();
     let exit = a.label();
@@ -849,11 +897,19 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 load_value(&mut a, dst, inst.ty, R::R13, disp)?;
             }
             Op::XLoad { p, snap } => {
-                let p = g(*p)?;
                 let tag = inst.ty.tag().ok_or("XLoad of a non-Lua type")?;
-                a.cmp32_mi(p, OFF_TT, tag);
-                a.jcc(Cond::NE, stub(*snap));
-                load_value(&mut a, dst, inst.ty, p, 0)?;
+                if let (Some((base, index, disp)), Home::F(x)) = (scaled_load(*p), dst) {
+                    a.set_index_scaled(index, 3);
+                    a.cmp32_mi(base, disp + OFF_TT, tag);
+                    a.jcc(Cond::NE, stub(*snap));
+                    a.set_index_scaled(index, 3);
+                    a.movsd_load(x, base, disp);
+                } else {
+                    let p = g(*p)?;
+                    a.cmp32_mi(p, OFF_TT, tag);
+                    a.jcc(Cond::NE, stub(*snap));
+                    load_value(&mut a, dst, inst.ty, p, 0)?;
+                }
             }
             Op::XStore { p, v } => {
                 let p = g(*p)?;
@@ -1895,7 +1951,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
             Op::I32ToNum(x) => {
                 if let Home::F(d) = dst {
-                    a.cvtsi2sd(d, g(*x)?);
+                    let source = g(*x)?;
+                    if let Some(upper) = conversion_upper.filter(|_| i > loop_at) {
+                        a.vcvtsi2sd(d, upper, source);
+                    } else {
+                        a.cvtsi2sd(d, source);
+                    }
                 }
             }
             Op::AndI32(x, y) | Op::AddI32(x, y) if imm_only[x.index()] || imm_only[y.index()] => {
@@ -1942,6 +2003,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 if let Home::G(d) = dst {
                     a.load32(d, g(*tb)?, OFF_T_SIZEARRAY);
                 }
+            }
+            Op::ARef { idx, .. } if scaled_load(Ref(i as u32)).is_some() => {
+                let (_, index, _) = scaled_load(Ref(i as u32)).unwrap();
+                let source = fused_add[idx.index()].map_or(*idx, |(value, _)| value);
+                let source = g(source)?;
+                a.lea_sib(index, source, source, 0, 0, false);
             }
             Op::ARef { t: tb, idx } if fused_add[idx.index()].is_some() => {
                 // tb + (y + c) * 16, the add fused in: 2y, then tb + 2y * 8
@@ -2008,6 +2075,9 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     })
                     .collect();
                 parallel_move(&mut a, &moves)?;
+                if let Some(reg) = loop_global {
+                    a.load(reg, R::R12, OFF_GLOBAL);
+                }
                 a.align(16);
                 a.bind(loop_top);
                 if counting {
@@ -2172,13 +2242,16 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             })
             .filter(|(d, s)| d != s)
             .collect();
-        a.load(R::Rax, R::R12, OFF_GLOBAL);
+        let global = loop_global.unwrap_or(R::Rax);
+        if loop_global.is_none() {
+            a.load(global, R::R12, OFF_GLOBAL);
+        }
         if allocates {
-            a.load(R::Rcx, R::Rax, OFF_TOTALBYTES);
-            a.cmp_rm(R::Rcx, R::Rax, OFF_GCTHRESHOLD);
+            a.load(R::Rcx, global, OFF_TOTALBYTES);
+            a.cmp_rm(R::Rcx, global, OFF_GCTHRESHOLD);
             a.jcc(Cond::AE, interrupt_stub);
         }
-        a.cmp64_mi(R::Rax, OFF_INTERRUPT, 0);
+        a.cmp64_mi(global, OFF_INTERRUPT, 0);
         if moves.is_empty() {
             // (the interrupt test is the loop's backward branch: no
             // unconditional jump per iteration)
@@ -2253,6 +2326,9 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 Home::None => {}
             }
         }
+        if let Some(reg) = loop_global {
+            a.load(reg, R::R12, OFF_GLOBAL);
+        }
         a.jmp(loop_top);
         Some(at)
     } else {
@@ -2281,6 +2357,9 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     Home::F(x) => a.movups_load(x, R::Rsp, spill_off(s)),
                     _ => {}
                 }
+            }
+            if let Some(reg) = loop_global {
+                a.load(reg, R::R12, OFF_GLOBAL);
             }
             a.jmp(loop_top);
             Some(at)
