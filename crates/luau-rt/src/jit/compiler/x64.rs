@@ -16,7 +16,7 @@ use crate::codegen::asm::{Asm, Cond, Label, R, X};
 use crate::jit::ir::instruction::{Cmp, Op, Ref, SnapId};
 use crate::jit::ir::types::IrType;
 use crate::jit::snapshots::Snapshot;
-use crate::jit::trace::Trace;
+use crate::jit::trace::{ExitValue, Trace};
 use crate::lobject::*;
 use std::mem::offset_of;
 
@@ -120,7 +120,7 @@ pub struct Code {
     pub reserved: u32,
     /// see `Trace::exit_regs`
     pub exit_regs: Vec<Vec<(u16, u8, u8)>>,
-    pub exit_numbers: Vec<Vec<(u64, u8)>>,
+    pub exit_values: Vec<Vec<(ExitValue, u8)>>,
 }
 
 /// Compiles `t`. Fails (cleanly) on anything the backend doesn't handle yet.
@@ -333,20 +333,24 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         }
     }
     if let Some((tag, exit)) = t.side_of.filter(|_| crate::jit::takeover()) {
-        let numbers = crate::jit::state::with(|state| {
-            state.by_tag_mut(tag).and_then(|parent| parent.exit_numbers.get(exit as usize).cloned())
+        let values = crate::jit::state::with(|state| {
+            state.by_tag_mut(tag).and_then(|parent| parent.exit_values.get(exit as usize).cloned())
         }).unwrap_or_default();
-        // These registers are reserved immediately, but calls only save
-        // values after their definition. Inherit within the call-free prefix.
-        let prefix = t.insts.iter().take_while(|inst| inst.is_const() || matches!(inst.op, Op::SLoad { .. } | Op::Nop));
-        for (i, inst) in prefix.enumerate() {
-            let Op::KNum(n) = inst.op else { continue };
+        // A reserved register is only saved across calls after its IR
+        // definition. Limit inheritance to the call-free entry prefix.
+        let prefix = t.insts.iter().take_while(|inst| entry_op(inst, false));
+        for (i, _) in prefix.enumerate() {
             if !used[i] {
                 continue;
             }
-            if let Some(&(_, reg)) = numbers.iter().find(|&&(bits, _)| bits == n.to_bits()) {
-                if let Some(k) = free_x.iter().position(|x| x.0 == reg) {
-                    forced[i] = Some(Home::F(free_x.remove(k)));
+            let Some(value) = entry_value(t, i) else { continue };
+            if let Some(&(_, reg)) = values.iter().find(|&&(candidate, _)| candidate == value) {
+                if matches!(value, ExitValue::Number(_)) {
+                    if let Some(k) = free_x.iter().position(|x| x.0 == reg) {
+                        forced[i] = Some(Home::F(free_x.remove(k)));
+                    }
+                } else if let Some(k) = free_g.iter().position(|r| *r as u8 == reg) {
+                    forced[i] = Some(Home::G(free_g.remove(k)));
                 }
             }
         }
@@ -2611,13 +2615,29 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                 .collect()
         })
         .collect();
-    let mut exit_numbers = Vec::new();
+    let mut exit_values = Vec::new();
     if loop_at != usize::MAX && crate::jit::takeover() {
-        let numbers: Vec<_> = (0..loop_at).filter_map(|i| match (&t.insts[i].op, home[i]) {
-            (Op::KNum(n), Home::F(x)) if last[i] == END => Some((n.to_bits(), x.0)),
-            _ => None,
+        let stable_layout = t.insts.iter().all(|inst| {
+            entry_op(inst, true)
+                || matches!(inst.op, Op::XStore { p, .. } if matches!(t.inst(p).op, Op::ARef { .. }))
+        })
+            && t.snapshots.iter().all(|snap| snap.frames.is_empty());
+        let values: Vec<_> = (0..loop_at).filter_map(|i| {
+            if last[i] != END {
+                return None;
+            }
+            let value = entry_value(t, i)?;
+            match (value, home[i]) {
+                (ExitValue::Number(_), Home::F(x)) => Some((value, x.0)),
+                (ExitValue::ArrayBase(slot) | ExitValue::ArraySize(slot), Home::G(reg))
+                    if stable_layout && t.snapshots.iter().all(|snap| snap.entries.iter().all(|e| e.slot != slot)) =>
+                {
+                    Some((value, reg as u8))
+                }
+                _ => None,
+            }
         }).collect();
-        if !numbers.is_empty() {
+        if !values.is_empty() {
             // The loop entry has loaded these constants. Exclude exits also
             // used by the pre-roll, and all exits that may call helpers.
             let mut first_user = vec![n; nsnap];
@@ -2627,16 +2647,16 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     *first = (*first).min(i);
                 }
             }
-            exit_numbers = (0..nsnap).map(|k| {
+            exit_values = (0..nsnap).map(|k| {
                 if k != 0 && first_user[k] > loop_at && first_user[k] < n && chain_split[k] == Some(true) {
-                    numbers.clone()
+                    values.clone()
                 } else {
                     Vec::new()
                 }
             }).collect();
         }
     }
-    Ok(Code { bytes: a.code, reentry, body_entry, body_regs, phi_homes: Box::leak(phi_homes.into_boxed_slice()), reserved: reserved as u32, exit_regs, exit_numbers })
+    Ok(Code { bytes: a.code, reentry, body_entry, body_regs, phi_homes: Box::leak(phi_homes.into_boxed_slice()), reserved: reserved as u32, exit_regs, exit_values })
 }
 
 /// 1/v when v is a power of two whose reciprocal is a normal double.
@@ -3008,6 +3028,31 @@ fn parallel_move(a: &mut Asm, moves: &[(Home, Home)]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// These instructions neither call out nor move table storage. The
+/// parent can also write existing elements and carry loop PHIs.
+fn entry_op(inst: &crate::jit::ir::instruction::Inst, parent: bool) -> bool {
+    inst.is_const()
+        || matches!(inst.op,
+            Op::SLoad { .. } | Op::ASize(_) | Op::ABase(_) | Op::Nop
+            | Op::Add(..) | Op::Sub(..) | Op::AddI32(..) | Op::ARef { .. }
+            | Op::Guard { .. } | Op::GuardPlainTable { .. }
+            | Op::NumToI32 { .. } | Op::NumToI64 { .. } | Op::XLoad { .. })
+        || parent && matches!(inst.op, Op::Loop | Op::Phi { .. })
+}
+
+fn entry_value(t: &Trace, i: usize) -> Option<ExitValue> {
+    let slot = |table: Ref| match t.inst(table).op {
+        Op::SLoad { slot, .. } if t.ty(table) == IrType::Table => Some(slot),
+        _ => None,
+    };
+    match t.insts[i].op {
+        Op::KNum(value) => Some(ExitValue::Number(value.to_bits())),
+        Op::ABase(table) => slot(table).map(ExitValue::ArrayBase),
+        Op::ASize(table) => slot(table).map(ExitValue::ArraySize),
+        _ => None,
+    }
 }
 
 /// The general register numbered `n`.

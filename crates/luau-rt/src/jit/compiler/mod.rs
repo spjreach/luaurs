@@ -46,7 +46,7 @@ pub enum End {
 
 pub struct CompiledExits {
     pub registers: Vec<Vec<(u16, u8, u8)>>,
-    pub numbers: Vec<Vec<(u64, u8)>>,
+    pub values: Vec<Vec<(super::trace::ExitValue, u8)>>,
 }
 
 /// `t.tag` and `t.link_table` must be set. Side traces (`t.side_of`) have
@@ -62,7 +62,7 @@ pub fn compile(t: &Trace, end: End) -> Result<(CompiledTrace, CompiledExits), St
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("trace-{}{}.bin", t.id.0, if t.side_of.is_some() { "s" } else { "" })), &code.bytes);
         }
         let entry = crate::codegen::mem::with_code(|m| unsafe { m.place(&code.bytes) }).ok_or("out of executable memory")?;
-        Ok((CompiledTrace { entry, size: code.bytes.len(), reentry: entry + code.reentry, body_entry: code.body_entry.map_or(0, |o| entry + o), body_regs: code.body_regs.map_or(0, |o| entry + o), reserved: code.reserved, phi_homes: code.phi_homes }, CompiledExits { registers: code.exit_regs, numbers: code.exit_numbers }))
+        Ok((CompiledTrace { entry, size: code.bytes.len(), reentry: entry + code.reentry, body_entry: code.body_entry.map_or(0, |o| entry + o), body_regs: code.body_regs.map_or(0, |o| entry + o), reserved: code.reserved, phi_homes: code.phi_homes }, CompiledExits { registers: code.exit_regs, values: code.exit_values }))
     }
     #[cfg(not(all(target_arch = "x86_64", windows)))]
     {

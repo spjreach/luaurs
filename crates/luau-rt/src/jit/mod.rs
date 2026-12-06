@@ -632,7 +632,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
     let native = match compiled {
         Ok((n, exits)) => {
             t.exit_regs = exits.registers;
-            t.exit_numbers = exits.numbers;
+            t.exit_values = exits.values;
             n
         }
         Err(e) => {
@@ -837,7 +837,7 @@ fn body_reentry_ok(t: &trace::Trace, reads: &[u16], phis: &[u16], layout: bool, 
         if matches!(x.op, Op::CallC { .. }) || matches!(x.op, Op::Builtin { bfid, .. } if bfid == B::Setmetatable as u8) {
             return false;
         }
-        if layout && x.moves_tables() {
+        if layout && (x.moves_tables() || matches!(x.op, Op::Builtin { bfid, .. } if bfid == B::Rawset as u8)) {
             return false;
         }
         let writes = matches!(x.op, Op::XStore { .. } | Op::TSet { .. } | Op::UStore { .. } | Op::CloseUpvals { .. })
