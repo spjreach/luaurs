@@ -39,76 +39,9 @@ pub struct lua_Page {
     pub free_list: *mut u8,
     pub free_next: i32,
     pub busy_blocks: i32,
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    batch: *mut u8,
 }
 
 const PAGE_HEADER: usize = std::mem::size_of::<lua_Page>();
-
-#[cfg(all(windows, target_arch = "x86_64"))]
-mod page_batch {
-    // A batch has at most three never-used pages. Returned pages are
-    // decommitted, and releasing the last live page unmaps the reservation.
-    use std::collections::BTreeMap;
-    use std::ffi::c_void;
-    use std::ptr;
-    use std::sync::Mutex;
-
-    const STRIDE: usize = 16 * 1024;
-    const PAGES: usize = 4;
-    const MEM_COMMIT: u32 = 0x1000;
-    const MEM_RESERVE: u32 = 0x2000;
-    const MEM_DECOMMIT: u32 = 0x4000;
-    const MEM_RELEASE: u32 = 0x8000;
-    const PAGE_READWRITE: u32 = 4;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn VirtualAlloc(address: *mut c_void, size: usize, kind: u32, protection: u32) -> *mut c_void;
-        fn VirtualFree(address: *mut c_void, size: usize, kind: u32) -> i32;
-    }
-
-    struct Pool {
-        live: BTreeMap<usize, usize>,
-        next: Option<(usize, usize)>,
-    }
-
-    static POOL: Mutex<Pool> = Mutex::new(Pool { live: BTreeMap::new(), next: None });
-
-    pub unsafe fn alloc() -> (*mut u8, *mut u8) {
-        let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-        let (base, index) = if let Some(next) = pool.next {
-            next
-        } else {
-            let base = VirtualAlloc(ptr::null_mut(), STRIDE * PAGES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            if base.is_null() {
-                return (ptr::null_mut(), ptr::null_mut());
-            }
-            pool.live.insert(base as usize, 0);
-            (base as usize, 0)
-        };
-        *pool.live.get_mut(&base).unwrap() += 1;
-        pool.next = (index + 1 < PAGES).then_some((base, index + 1));
-        ((base + STRIDE * index) as *mut u8, base as *mut u8)
-    }
-
-    pub unsafe fn free(page: *mut u8, batch: *mut u8) {
-        let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-        let base = batch as usize;
-        let live = pool.live.get_mut(&base).unwrap();
-        *live -= 1;
-        if *live == 0 {
-            pool.live.remove(&base);
-            if pool.next.is_some_and(|(current, _)| current == base) {
-                pool.next = None;
-            }
-            VirtualFree(batch.cast(), 0, MEM_RELEASE);
-        } else {
-            VirtualFree(page.cast(), STRIDE, MEM_DECOMMIT);
-        }
-    }
-}
-
 
 #[inline(always)]
 unsafe fn page_data(p: *mut lua_Page) -> *mut u8 {
@@ -235,40 +168,28 @@ pub unsafe fn luaM_toobig(L: *mut lua_State) -> ! {
 
 unsafe fn newpage(L: *mut lua_State, pageset: *mut *mut lua_Page, page_size: usize, block_size: usize, block_count: usize, nothrow: bool) -> *mut lua_Page {
     let g = (*L).global;
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    let (raw, batch) = if page_size == K_SMALL_PAGE_SIZE && !pageset.is_null() && !over_limit(g, page_size) {
-        page_batch::alloc()
-    } else {
-        (ptr::null_mut(), ptr::null_mut())
-    };
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    let raw: *mut u8 = ptr::null_mut();
-    let page = if raw.is_null() { sys_alloc(g, page_size) } else { raw } as *mut lua_Page;
+    let page = sys_alloc(g, page_size) as *mut lua_Page;
     if page.is_null() {
         if nothrow {
             return page;
         }
         luaD_throw(L, LUA_ERRMEM);
     }
-    let next = if pageset.is_null() { ptr::null_mut() } else { *pageset };
-    page.write(lua_Page {
-        prev: ptr::null_mut(),
-        next: ptr::null_mut(),
-        listprev: ptr::null_mut(),
-        listnext: next,
-        page_size: page_size as i32,
-        block_size: block_size as i32,
-        free_list: ptr::null_mut(),
-        // Start with the last block and move downward.
-        free_next: ((block_count - 1) * block_size) as i32,
-        busy_blocks: 0,
-        #[cfg(all(windows, target_arch = "x86_64"))]
-        batch,
-    });
-    if !next.is_null() {
-        (*next).listprev = page;
-    }
+    (*page).prev = ptr::null_mut();
+    (*page).next = ptr::null_mut();
+    (*page).listprev = ptr::null_mut();
+    (*page).listnext = ptr::null_mut();
+    (*page).page_size = page_size as i32;
+    (*page).block_size = block_size as i32;
+    // start with the last block and move downward
+    (*page).free_list = ptr::null_mut();
+    (*page).free_next = ((block_count - 1) * block_size) as i32;
+    (*page).busy_blocks = 0;
     if !pageset.is_null() {
+        (*page).listnext = *pageset;
+        if !(*page).listnext.is_null() {
+            (*(*page).listnext).listprev = page;
+        }
         *pageset = page;
     }
     page
@@ -304,11 +225,6 @@ unsafe fn freepage(pageset: *mut *mut lua_Page, page: *mut lua_Page) {
         } else if *pageset == page {
             *pageset = (*page).listnext;
         }
-    }
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    if !(*page).batch.is_null() {
-        page_batch::free(page.cast(), (*page).batch);
-        return;
     }
     sys_free(page as *mut u8, (*page).page_size as usize);
 }
@@ -367,16 +283,19 @@ unsafe fn newgcoblock(L: *mut lua_State, size_class: usize) -> *mut u8 {
     if page.is_null() {
         page = newclasspage(L, freepages, ptr::addr_of_mut!((*g).allgcopages), size_class, false, false);
     }
-    let block;
-    if (*page).free_next >= 0 {
-        block = page_data(page).add((*page).free_next as usize);
-        (*page).free_next -= (*page).block_size;
+    let offset = (*page).free_next;
+    let (block, exhausted) = if offset >= 0 {
+        let next = offset - (*page).block_size;
+        (*page).free_next = next;
+        (page_data(page).add(offset as usize), next < 0 && (*page).free_list.is_null())
     } else {
-        block = (*page).free_list;
-        (*page).free_list = *(block.add(K_GCO_LINK_OFFSET) as *mut *mut u8);
-    }
+        let block = (*page).free_list;
+        let next = *(block.add(K_GCO_LINK_OFFSET) as *const *mut u8);
+        (*page).free_list = next;
+        (block, next.is_null())
+    };
     (*page).busy_blocks += 1;
-    if (*page).free_list.is_null() && (*page).free_next < 0 {
+    if exhausted {
         *freepages.add(size_class) = (*page).next;
         if !(*page).next.is_null() {
             (*(*page).next).prev = ptr::null_mut();
