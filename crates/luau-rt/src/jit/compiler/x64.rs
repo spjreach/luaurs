@@ -609,6 +609,7 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
 
     // ---- emission -------------------------------------------------------
     let mut a = Asm::new();
+    let mut side_literals = Vec::new();
     let exit = a.label();
     let loop_top = a.label();
     let stubs: Vec<Label> = (0..t.snapshots.len() + 1).map(|_| a.label()).collect();
@@ -753,8 +754,14 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             }
             Op::KNum(v) => {
                 if let Home::F(x) = dst {
-                    a.mov_ri64(R::Rax, v.to_bits());
-                    a.movq_xr(x, R::Rax);
+                    if t.side_of.is_some() {
+                        let label = a.label();
+                        a.movsd_label(x, label);
+                        side_literals.push((label, v.to_bits()));
+                    } else {
+                        a.mov_ri64(R::Rax, v.to_bits());
+                        a.movq_xr(x, R::Rax);
+                    }
                 }
             }
             Op::KInt(v) => {
@@ -2587,6 +2594,10 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     for (label, range) in stack_tables {
         a.bind(label);
         a.code.extend_from_slice(&stack_data[range]);
+    }
+    for (label, bits) in side_literals {
+        a.bind(label);
+        a.code.extend_from_slice(&bits.to_le_bytes());
     }
     if !a.finish() {
         return Err("assembler: unresolved label".into());
