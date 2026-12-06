@@ -2,7 +2,7 @@
 
 The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
 
-Last updated 2026-12-05. `main` is at `460c56e` (plus a README update).
+Last updated 2026-12-05. `main` is at `bb40910`, released as **v0.2.0**.
 
 **Owners:** **[sol]** means assigned to sol (GPT-6.2-sol): it pushes `sol/<task>` branches and Claude reviews, tests and merges them. **[claude]** means Claude. **[open]** means nobody has it yet.
 
@@ -23,9 +23,7 @@ Last updated 2026-12-05. `main` is at `460c56e` (plus a README update).
 
 ## 1. Release and docs
 
-- [ ] [claude] **Release v0.2.0.**
-  - The version bump to 0.2.0 is in the working tree (every crate pin updated) but not committed. **Waiting on your OK** to commit it.
-  - Then: tag `v0.2.0`, build `luau.exe` and `luau-compile.exe`, zip them as in v0.1.0, and publish the GitHub release. The draft notes are in the scratchpad (`release_v020.md`).
+- [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0. The full suite passed on the release commit.
 - [x] README: tracing-JIT table and roadmap row refreshed (2026-12-05).
 - [ ] [open] README: refresh the method-JIT table against C++ Luau, and the 158/222 count, after a full 222-benchmark run.
 
@@ -107,7 +105,7 @@ luaurs wins 158 of 222. Remaining gaps from the README: `life`, `pcmmix` (~8%), 
 
 ## 8. Housekeeping
 
-- [ ] [claude] Drop `stash@{0}` and delete `Downloads\luaurs-claude-foreign-wip-2026-12-02.patch`. Their work landed as `08de6d7`. **Waiting on your OK**, since that deletes data.
+- [x] Dropped the old stash and deleted the WIP patch file (their work landed as `08de6d7`).
 - [ ] [open] Delete merged branches on GitHub (`sol/trace-exit-restore`, `sol/trace-record-speed`, `sol/string-sub`, `sol/tostring-concat`).
 - [ ] [open] Keep `main` and `trace-hybrid` in sync, or retire `trace-hybrid`.
 
