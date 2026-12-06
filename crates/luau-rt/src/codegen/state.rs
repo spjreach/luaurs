@@ -283,6 +283,77 @@ impl St {
         self.ver += 1;
     }
 
+    /// A loop-carried table or `integer` `r` (its tag `t` checked) in the
+    /// fixed general-purpose register `GP[g - 1]`, loaded from its stack
+    /// slot when `load`. The stack slot stays valid (the back edge stores
+    /// the value before moving it here).
+    pub fn attach_fixed_g(&mut self, a: &mut Asm, r: usize, t: u8, g: u8, load: bool) {
+        self.unmap(r);
+        let k = g as usize - 1;
+        let prev = self.gown[k];
+        if prev >= 0 {
+            // (as attach_fixed: at the loop's entry everything is in memory)
+            self.g[prev as usize] = 0;
+            self.gexact[prev as usize] = false;
+            if self.x[prev as usize] == 0 {
+                self.dirty[prev as usize] = false;
+            }
+        }
+        self.gorph[k] = 0;
+        if load {
+            a.load(GP[k], R::R13, reg(r as i32));
+        }
+        self.g[r] = g;
+        self.gown[k] = r as i16;
+        self.ping |= 1 << k;
+        self.tick += 1;
+        self.glru[k] = self.tick;
+        self.tag[r] = t;
+        self.dirty[r] = false;
+        self.memtag[r] = true;
+        self.fresh(r);
+        self.ver += 1;
+    }
+
+    /// A carried numeric for loop's index `r`, already in `GP[g - 1]` as an
+    /// exact u32 (checked at the loop's entry, kept up to date by its
+    /// FORNLOOP); its stack slot stays valid.
+    pub fn attach_fixed_index(&mut self, r: usize, g: u8) {
+        self.unmap(r);
+        let k = g as usize - 1;
+        let prev = self.gown[k];
+        if prev >= 0 {
+            self.g[prev as usize] = 0;
+            self.gexact[prev as usize] = false;
+            if self.x[prev as usize] == 0 {
+                self.dirty[prev as usize] = false;
+            }
+        }
+        self.gorph[k] = 0;
+        self.g[r] = g;
+        self.gexact[r] = true;
+        self.gown[k] = r as i16;
+        self.ping |= 1 << k;
+        self.tick += 1;
+        self.glru[k] = self.tick;
+        self.tag[r] = TNUM;
+        self.dirty[r] = false;
+        self.memtag[r] = true;
+        self.fresh(r);
+        self.ver += 1;
+    }
+
+    /// Forgets `r`'s general-purpose copy (its memory value stays).
+    pub fn drop_g(&mut self, r: usize) {
+        let g = self.g[r];
+        if g != 0 {
+            self.gown[g as usize - 1] = -1;
+            self.g[r] = 0;
+            self.gexact[r] = false;
+            self.ver += 1;
+        }
+    }
+
     /// The value an earlier identical pure operation produced, if any.
     pub fn cse_find(&self, op: u8, a: u64, b: u64) -> Option<u32> {
         self.cse.iter().rev().find(|e| e.0 == op && e.1 == a && e.2 == b).map(|e| e.3)

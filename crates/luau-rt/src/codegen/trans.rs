@@ -63,6 +63,9 @@ struct Tr<'f> {
     st: St,
     /// pass 2: loop head -> label the back edge jumps to (registers carried)
     carry_inner: std::collections::HashMap<usize, Label>,
+    /// carried loops whose index is kept as an exact u32: loop head ->
+    /// its `GP` index + 1 (FORNLOOP keeps it up to date)
+    carry_idx: std::collections::HashMap<usize, u8>,
     p: *mut Proto,
     code: *const u32,
     n: usize,
@@ -206,6 +209,49 @@ impl<'f> Tr<'f> {
     /// Entry check of a carried register of the loop at `head`: a different
     /// type bails and recompiles without carrying for that loop.
     fn carry_guard(&mut self, r: usize, t: u8, head: usize) {
+        let l = self.carry_fail_site(head);
+        self.a.cmp32_mi(R::R13, reg(r as i32) + TT, t as i32);
+        self.a.jcc(Cond::NE, l);
+        self.st.tag[r] = t;
+        self.st.memtag[r] = true;
+    }
+
+    /// Entry check of a carried loop index `r` (a number since FORNPREP):
+    /// an integer in [0, 2^31), with the limit `r - 2` keeping it there
+    /// (below 2^31 counting up, not negative counting down); then in
+    /// `GP[g - 1]`. Anything else recompiles without carrying.
+    fn carry_index_guard(&mut self, r: usize, up: bool, g: u8, head: usize) {
+        let l = self.carry_fail_site(head);
+        let gr = GP[g as usize - 1];
+        let a = &mut self.a;
+        a.movsd_load(X(0), R::R13, reg(r as i32));
+        a.cvttsd2si64_x(gr, X(0));
+        a.cmp_ri(gr, 0x7fff_ffff);
+        a.jcc(Cond::A, l);
+        a.cvtsi2sd64(X(1), gr);
+        a.ucomisd(X(1), X(0));
+        a.jcc(Cond::NE, l);
+        a.jcc(Cond::P, l);
+        a.movsd_load(X(1), R::R13, reg(r as i32 - 2));
+        if up {
+            a.mov_ri64(R::Rax, 2147483648.0f64.to_bits());
+            a.movq_xr(X(2), R::Rax);
+            a.ucomisd(X(1), X(2));
+            a.jcc(Cond::AE, l);
+        } else {
+            a.xorpd(X(2), X(2));
+            a.ucomisd(X(1), X(2));
+            a.jcc(Cond::B, l);
+        }
+        a.jcc(Cond::P, l);
+        self.st.tag[r] = TNUM;
+        self.st.memtag[r] = true;
+        self.st.attach_fixed_index(r, g);
+        self.carry_idx.insert(head, g);
+    }
+
+    /// A bail that recompiles without carrying for the loop at `head`.
+    fn carry_fail_site(&mut self, head: usize) -> Label {
         let l = self.a.label();
         self.sites.push(Site {
             label: l,
@@ -220,10 +266,7 @@ impl<'f> Tr<'f> {
             carry_fail: Some(head),
             hook: 0,
         });
-        self.a.cmp32_mi(R::R13, reg(r as i32) + TT, t as i32);
-        self.a.jcc(Cond::NE, l);
-        self.st.tag[r] = t;
-        self.st.memtag[r] = true;
+        l
     }
 
     /// Everything still needed goes to the stack; no machine register is
@@ -1643,11 +1686,16 @@ impl<'f> Tr<'f> {
         let stepk = if prep < self.n { self.stepk[prep] } else { None };
         emit_loop_checks(&mut self.a, s);
         self.trace_counter();
+        let idx_g = self.carry_idx.get(&target).copied();
         let a = &mut self.a;
         let (ol, os, oi) = (reg(ra as i32), reg(ra as i32 + 1), reg(ra as i32 + 2));
         a.movsd_load(X(0), R::R13, oi);
         a.addsd_m(X(0), R::R13, os);
         a.movsd_store(R::R13, oi, X(0));
+        if let Some(g) = idx_g {
+            // the carried index: exact on every iteration the loop goes on
+            a.cvttsd2si64_x(GP[g as usize - 1], X(0));
+        }
         a.movsd_load(X(1), R::R13, ol);
         match stepk {
             Some(k) if k > 0.0 => {
@@ -2905,20 +2953,38 @@ unsafe fn record_carry(tr: &Tr, f: usize, insn: u32, live: &super::live::Mask, r
     }
     let a = a_of(insn) as usize;
     let mut list = Vec::new();
+    let (mut nx, mut ng) = (0, 0);
+    // the index as an exact u32, when the body uses it as one (an integer
+    // step; no carry check of this loop has failed yet)
+    let ix = a + 2;
+    let step = if h >= 1 { tr.stepk[h - 1] } else { None };
+    if step.is_some_and(|k| k != 0.0)
+        && tr.st.tag[ix] == TNUM
+        && tr.st.g[ix] != 0
+        && tr.st.gexact[ix]
+        && super::live::has(&tr.live[h], ix)
+        && carry_seen(tr.p, h, ix).is_none()
+        && !dbg_off(1 << 30)
+    {
+        list.push((ix, TIDX));
+        ng += 1;
+    }
     for r in 0..256 {
-        if list.len() >= CARRY_MAX {
-            break;
-        }
         let t = tr.st.tag[r];
-        if (t == TNUM || t == TVEC)
-            && tr.st.x[r] != 0
-            && super::live::has(live, r)
+        let ok = super::live::has(live, r)
             && super::live::has(&tr.live[h], r)
             && !tr.is_volatile[r]
             && !(a..a + 3).contains(&r)
-            && carry_seen(tr.p, h, r).is_none_or(|seen| seen == t)
-        {
+            && carry_seen(tr.p, h, r).is_none_or(|seen| seen == t);
+        if !ok {
+            continue;
+        }
+        if (t == TNUM || t == TVEC) && tr.st.x[r] != 0 && nx < CARRY_MAX {
             list.push((r, t));
+            nx += 1;
+        } else if carry_in_g(t) && tr.st.g[r] != 0 && ng < CARRY_MAX_G && !dbg_off(1 << 20) {
+            list.push((r, t));
+            ng += 1;
         }
     }
     if !list.is_empty() {
@@ -3110,6 +3176,37 @@ type CarryPlan = std::collections::HashMap<usize, (usize, Vec<(usize, u8)>)>;
 
 /// Most loop-carried registers kept in xmm registers per loop.
 const CARRY_MAX: usize = 6;
+/// Most loop-carried tables / integers kept in general-purpose registers
+/// per loop (`GP[0..3]`: the other three stay free for the body; carried
+/// ones are still spilled there when the body needs more).
+const CARRY_MAX_G: usize = 3;
+
+/// A carried value of type `t` lives in a general-purpose register (tables,
+/// integers); numbers and vectors in xmm registers.
+fn carry_in_g(t: u8) -> bool {
+    t == TTAB || t == TINT || t == TIDX
+}
+
+/// The carry plan's mark of a numeric for loop's index kept as an exact u32
+/// in a general-purpose register (its type is a number).
+const TIDX: u8 = 0xfe;
+
+/// Each carried register's fixed machine register, in plan order: an xmm
+/// number (`XS + k`) or a `GP` index + 1.
+fn carry_homes(list: &[(usize, u8)]) -> Vec<(usize, u8, bool, u8)> {
+    let (mut nx, mut ng) = (0u8, 0u8);
+    list.iter()
+        .map(|&(r, t)| {
+            if carry_in_g(t) {
+                ng += 1;
+                (r, t, true, ng)
+            } else {
+                nx += 1;
+                (r, t, false, XS + nx - 1)
+            }
+        })
+        .collect()
+}
 
 /// Translates `p`. A first pass records, for simple numeric for loops, the
 /// number/vector registers held in xmm registers at the back edge; a second
@@ -3307,6 +3404,7 @@ unsafe fn translate_pass(
         a,
         st: St::new(),
         carry_inner: std::collections::HashMap::new(),
+        carry_idx: std::collections::HashMap::new(),
         p,
         code,
         n,
@@ -3430,12 +3528,23 @@ unsafe fn translate_pass(
             // the back edge: carried registers into their fixed xmm
             // registers, everything else live to the stack; then past this
             // instruction's entry stub
-            if list.iter().any(|&(r, t)| tr.st.tag[r] != t || tr.st.x[r] == 0) {
+            // (tables and integers in general-purpose registers: stored,
+            // then loaded into theirs; one no longer in a register at all
+            // comes from its stack slot)
+            let homes = carry_homes(list);
+            if homes.iter().any(|&(r, t, in_g, _)| t != TIDX && (tr.st.tag[r] != t || (!in_g && tr.st.x[r] == 0))) {
                 *abort = true;
             }
             let mut moved = Vec::new();
-            for (k, &(r, _)) in list.iter().enumerate() {
-                if tr.st.x[r] != 0 && tr.st.x[r] != XS + k as u8 {
+            for (k, &(r, t, in_g, home)) in homes.iter().enumerate() {
+                if t == TIDX {
+                    // (FORNLOOP itself updates it, after this)
+                } else if in_g {
+                    tr.st.flush(&mut tr.a, r);
+                    if tr.st.g[r] != home {
+                        moved.push(k);
+                    }
+                } else if tr.st.x[r] != 0 && tr.st.x[r] != home {
                     tr.st.flush(&mut tr.a, r);
                     moved.push(k);
                 }
@@ -3446,12 +3555,13 @@ unsafe fn translate_pass(
             }
             tr.st.flush_live(&mut tr.a, &m);
             for &k in &moved {
-                let (r, t) = list[k];
-                let x = X(XS + k as u8);
-                if t == TVEC {
-                    load_vec(&mut tr.a, x, X(2), R::R13, reg(r as i32));
+                let (r, t, in_g, home) = homes[k];
+                if in_g {
+                    tr.a.load(GP[home as usize - 1], R::R13, reg(r as i32));
+                } else if t == TVEC {
+                    load_vec(&mut tr.a, X(home), X(2), R::R13, reg(r as i32));
                 } else {
-                    tr.a.movsd_load(x, R::R13, reg(r as i32));
+                    tr.a.movsd_load(X(home), R::R13, reg(r as i32));
                 }
             }
             let l = tr.a.label();
@@ -3487,9 +3597,18 @@ unsafe fn translate_pass(
         };
         if let Some(list) = stub {
             let head = carried_back.as_ref().map_or(i, |c| c.0);
-            for (k, &(r, t)) in list.iter().enumerate() {
+            for (r, t, in_g, home) in carry_homes(&list) {
+                if t == TIDX {
+                    let up = head >= 1 && tr.stepk[head - 1].is_some_and(|k| k > 0.0);
+                    tr.carry_index_guard(r, up, home, head);
+                    continue;
+                }
                 tr.carry_guard(r, t, head);
-                tr.st.attach_fixed(&mut tr.a, r, t, XS + k as u8, true);
+                if in_g {
+                    tr.st.attach_fixed_g(&mut tr.a, r, t, home, true);
+                } else {
+                    tr.st.attach_fixed(&mut tr.a, r, t, home, true);
+                }
             }
             tr.a.align(32);
             let inner = fl_inner.unwrap_or_else(|| tr.a.label());
@@ -3771,6 +3890,8 @@ unsafe fn translate_pass(
                 }
             }
             tr.t_fornloop(ra, jt);
+            // (leaving the loop: a carried index's register is no longer it)
+            tr.st.drop_g(ra + 2);
         } else if is(O::ForGLoop) {
             done = i + len < n && tr.t_forgloop(ra, aux as i32, jt, i + len);
         } else if is(O::JumpIfEq) || is(O::JumpIfNotEq) {
