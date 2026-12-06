@@ -114,6 +114,10 @@ pub fn is_recording() -> bool {
 /// interpreter).
 pub const EXIT_STORM_LIMIT: u32 = 16;
 
+/// An entry storm makes another recording of a large trace costly. If
+/// the trace repeatedly fails at entry, keep execution in the method JIT.
+const LARGE_STORM_TRACE: usize = 1024;
+
 /// Exits through one snapshot before a side trace is recorded from it.
 pub const HOTEXIT: u32 = 10;
 
@@ -370,8 +374,14 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             let reason = trace::AbortReason::Internal("side exit storm".into());
             debug::log(debug::Event::TraceAbort { id: id.0, pc: header, reason: &reason });
             state::with(|s| {
+                let expensive = !cycle_heuristics()
+                    && s.traces.get(&key).is_some_and(|root| root.insts.len() >= LARGE_STORM_TRACE);
                 s.remove_root(key);
-                s.hot.penalize(p, header);
+                if expensive {
+                    s.hot.disable(key);
+                } else {
+                    s.hot.penalize(key.0 as *mut Proto, header);
+                }
                 s.note_abort((id, header, reason));
             });
         } else if let Some(((ptag, k, pc), end, sframes)) = side {

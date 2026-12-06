@@ -52,6 +52,13 @@ impl HotCounters {
         c.count = 0;
     }
 
+    /// Stop trying to record a loop after an expensive trace repeatedly fails.
+    pub fn disable(&mut self, key: (usize, u32)) {
+        let c = self.counters.entry(key).or_default();
+        c.penalty = MAX_PENALTY;
+        c.count = 0;
+    }
+
     /// A recording left the loop during its iteration.
     pub fn left_loop(&mut self, p: *mut Proto, header: u32) {
         let c = self.counters.entry((p as usize, header)).or_default();
