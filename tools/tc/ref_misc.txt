@@ -1,0 +1,7 @@
+150000
+1232881.2449023107
+k50000:2	388894
+false	./tools/tc/misc.lua:15: attempt to concatenate string with table
+100000
+5000050000
+288894

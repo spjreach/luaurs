@@ -1,0 +1,7 @@
+5489405
+20000:x:6666.67	285567
+152000
+180000
+20000
+false	./tools/tc/ccalls.lua:31: invalid argument #2 to 'format' (number expected, got string)
+56679

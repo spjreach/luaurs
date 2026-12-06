@@ -1,0 +1,15 @@
+6765
+0
+nil	nil
+b
+3	1	2
+5
+3	2	1	4	5
+5000
+false	./tools/tc/selfrec.lua:21: stack overflow
+false	./tools/tc/selfrec.lua:25: bottom
+16	16
+6	60
+s
+t
+55
