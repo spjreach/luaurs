@@ -568,7 +568,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
     };
     prepare(&mut t);
     prune_dead_stores(&mut t);
-    let _ = debug::dump_ir(&t);
+    let _ = debug::dump_raw_ir(&t);
     let mut link_to = link_to;
     if side_of.is_some() {
         // a side trace spills above its root's slots, and may run the root's
@@ -668,6 +668,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
         eprintln!("[ADDR] tag={} id={} pc={} side_of={:?} start={:#x} end={:#x}", t.tag, t.id.0, t.start_pc, t.side_of, native.entry, native.entry + native.size);
     }
     t.native = Some(native);
+    let _ = debug::dump_compiled_ir(&t, || unsafe { (*proto).funid });
     debug::log(debug::Event::TraceCompiled { id: id.0, pc: header, insts: t.len() });
     state::with(|s| match side_of {
         None => {
