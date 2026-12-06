@@ -30,12 +30,12 @@ Claude:
 - README and the crate README: fresh tracing-JIT table (three-way, below), and the opcode-coverage roadmap row.
 - Saved sol's uncommitted Dec 2 experiments as local commits so nothing is lost: `sol/wip-gc-mark`, `sol/wip-table-append`, `sol/wip-table-iteration`, `sol/wip-trace-optimize-speed`, `sol/wip-spectral-dec2`. None are reviewed; the TODO already records these attempts as showing no gain.
 
-## Round 3 (branch `claude/todo-round3`, not yet merged: the full suite was still running)
+## Round 3 (merged into `main` at `4863732`, full suite green)
 
 - [x] Method JIT keeps tables, integers and the numeric-for index (as an exact u32) in registers across iterations (`8d0b082`/`33a40fa`). Against the previous build: scimark 0.81, matrixmult 0.87, n-body 0.92, blake2b_bit32 0.83, fannkuch 0.95; broad set (51 benchmarks) neutral elsewhere. Tests: `jit_carry_gp.lua`, `jit_carry_index.lua`. This is the "int64 loop variables in registers" item.
 - [x] `--coverage` tracks required modules; more deopt/fallback tests (`jit_deopt2.lua`); CI runs the tracing suite on Windows (no C++ there: fuzzer skipped); tracing-JIT profiling switches documented in `tools/README.md`, winprof attributes trace samples itself; `tools/benchmarks/many.lua` in the repo.
 - [x] 222-benchmark run (method JIT, before the carrying change): 162 of 231 tests faster than C++, 49 slower (148 wins / 35 losses beyond 3%).
-- [ ] [open] Merge `claude/todo-round3` once `tools/big_nobench.sh` is green on it; then rerun the 222 benchmarks (method JIT and `LUAU_TRACE=1`, the traced pass was stopped) and refresh the README count.
+- [ ] [open] Rerun the 222 benchmarks (method JIT and `LUAU_TRACE=1`, the traced pass was stopped) and refresh the README count.
 - [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
 - [ ] [open] Metatable arithmetic 1.12-1.15x C++: profile shows the cost spread over the metamethod call path (`callTMres` 35%, `native_enter`/`native_return` 16%).
 - [ ] [open] `table.find` over numbers 1.12x: the time is in the array scan; a branch-free scan was slower (5.0 vs 4.7 ms), keep the current one.
