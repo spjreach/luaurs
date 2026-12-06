@@ -175,21 +175,23 @@ unsafe fn newpage(L: *mut lua_State, pageset: *mut *mut lua_Page, page_size: usi
         }
         luaD_throw(L, LUA_ERRMEM);
     }
-    (*page).prev = ptr::null_mut();
-    (*page).next = ptr::null_mut();
-    (*page).listprev = ptr::null_mut();
-    (*page).listnext = ptr::null_mut();
-    (*page).page_size = page_size as i32;
-    (*page).block_size = block_size as i32;
-    // start with the last block and move downward
-    (*page).free_list = ptr::null_mut();
-    (*page).free_next = ((block_count - 1) * block_size) as i32;
-    (*page).busy_blocks = 0;
+    let next = if pageset.is_null() { ptr::null_mut() } else { *pageset };
+    page.write(lua_Page {
+        prev: ptr::null_mut(),
+        next: ptr::null_mut(),
+        listprev: ptr::null_mut(),
+        listnext: next,
+        page_size: page_size as i32,
+        block_size: block_size as i32,
+        free_list: ptr::null_mut(),
+        // Start with the last block and move downward.
+        free_next: ((block_count - 1) * block_size) as i32,
+        busy_blocks: 0,
+    });
+    if !next.is_null() {
+        (*next).listprev = page;
+    }
     if !pageset.is_null() {
-        (*page).listnext = *pageset;
-        if !(*page).listnext.is_null() {
-            (*(*page).listnext).listprev = page;
-        }
         *pageset = page;
     }
     page
