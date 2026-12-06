@@ -44,9 +44,10 @@ def read_scores(args, setting):
     }
     flags = "--codegen" + (f" --fflags={setting}" if setting else "")
     env.update(FLAGS=flags, K="1", LC_ALL="C", BENCHREP_RUST_TSV="1",
+               BENCHREP_PATTERN=args.pattern, BENCHREP_TIMEOUT=str(args.timeout),
                LUAU_TRACE="1" if args.mode == "trace" else "0")
     result = subprocess.run(
-        [args.bash, "tools/benchrep.sh", args.pattern],
+        [args.bash, "tools/benchrep.sh"],
         cwd=ROOT,
         env=env,
         text=True,
@@ -112,9 +113,10 @@ def main():
     group.add_argument("--flag", type=flag_grid, action="append", help="NAME=VALUE[,VALUE...], repeatable")
     group.add_argument("--setting", type=flag_setting, action="append", help="combined NAME=VALUE settings, comma-separated")
     parser.add_argument("--pairs", type=int, default=3, help="interleaved pairs per setting")
+    parser.add_argument("--timeout", type=int, default=120, help="seconds allowed per benchmark process")
     args = parser.parse_args()
-    if args.pairs < 1:
-        parser.error("--pairs must be positive")
+    if min(args.pairs, args.timeout) < 1:
+        parser.error("--pairs and --timeout must be positive")
 
     configurations = args.flag or ([args.setting] if args.setting else [flag_grid(spec) for spec in GRID])
     print("setting\tscript\tbenchmark\tdefault_ms\tcandidate_ms\tpaired_ratio", flush=True)

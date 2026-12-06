@@ -57,7 +57,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
     - method JIT: `CARRY_MAX` (6 xmm), `CARRY_MAX_G` (3), inlining limits, `CARRY_TRIES`, `MAX_RECOMPILES`;
     - GC pacing (goal, step size), defaults exactly C++'s (`collectgarbage("count")` must match).
   - No new on/off switches for optimizations beyond debug: every switch is a code path the suite can't cover in all combinations. The suite runs the defaults plus a few stress settings.
-- [ ] [sol] tuning-sweep (after the registry): use the tuning flags to pick better defaults: a sweep script over `tools/benchrep.sh` / `tools/ab.sh` that tries values (hot-loop 2..200, trace length, carry limits, `CARRY_MAX_G`, side-trace limits) on the 222 benchmarks and reports the geomean. Ship the best as defaults, and keep per-workload profiles (`--fflags-profile=throughput|startup`) only if one set of defaults can't win everywhere.
+- [x] [sol] tuning-sweep: measured 235 scores over three pairs. The best screened profile failed the corpus regression and correctness checks, so the registry defaults are retained. See `tools/sweep_flags.py`.
 
 ## 1. Release and docs
 
