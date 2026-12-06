@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "luau"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-ast",
  "luau-common",
@@ -16,18 +16,18 @@ dependencies = [
 
 [[package]]
 name = "luau-ast"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-common",
 ]
 
 [[package]]
 name = "luau-common"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "luau-compiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-ast",
  "luau-common",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "luau-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-ast",
  "luau-compiler",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "luau-require"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-config",
  "luau-rt",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "luau-rt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-ast",
  "luau-common",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "luaurs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "luau-common",
  "luau-compiler",

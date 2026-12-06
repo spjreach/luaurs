@@ -7,6 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-luau-ast = { version = "0.1.0", path = "../luau-ast" }
-luau-compiler = { version = "0.1.0", path = "../luau-compiler" }
-luau-rt = { version = "0.1.0", path = "../luau-rt" }
+luau-ast = { version = "0.2.0", path = "../luau-ast" }
+luau-compiler = { version = "0.2.0", path = "../luau-compiler" }
+luau-rt = { version = "0.2.0", path = "../luau-rt" }
