@@ -207,9 +207,12 @@ pub unsafe fn on_backedge(L: *mut lua_State, p: *mut Proto, header: u32, base: S
             base = (*L).base;
         }
         let f: compiler::TraceFn = std::mem::transmute(entry);
-        let t0 = cycles();
+        let timed = cycle_heuristics();
+        let t0 = if timed { cycles() } else { 0 };
         let ex = f(base, L);
-        LAST_RUN.set(cycles().wrapping_sub(t0));
+        if timed {
+            LAST_RUN.set(cycles().wrapping_sub(t0));
+        }
         return handle_exit(L, header, base, id, ex, moved);
     }
     let start = state::with(|s| {
@@ -246,7 +249,6 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
         let entry_base = base;
         let base = (*L).base;
         let moved = moved || base != entry_base;
-        let p = (*(*L).ci).p;
         let resume_at = move |pc: u32| -> Option<u32> {
             if moved {
                 let ci = (*L).ci;
@@ -314,7 +316,6 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
         // loop header, then linked to the exit); exits that can't be
         // side-traced count toward the storm limit, which drops the trace
         // for a re-record.
-        let run = LAST_RUN.get();
         let (storm, resume, frames, side, top) = state::with(|s| {
             let max_sides = if crate::trace_flag!("LUAU_TRACE_SIDES64") { 64 } else { 256 };
             let (nsides, root_end) = match s.traces.get(&key) {
@@ -360,7 +361,7 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             if stalled {
                 root.side_exits = root.side_exits.saturating_add(1);
                 if timed {
-                    root.storm_cycles = root.storm_cycles.saturating_add(run);
+                    root.storm_cycles = root.storm_cycles.saturating_add(LAST_RUN.get());
                 }
             } else if !timed {
                 // Normal exits break a streak of exits that cannot be continued.
@@ -391,7 +392,8 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             debug::log(debug::Event::TraceStart { id: sid.0, pc });
             // (the stack top a call left for the next instruction)
             let side_top = top.map(|t| if t == recorder::KEEP_TOP { ((*L).top.offset_from(base) as usize, true) } else { (t as usize, false) });
-            let mut rec = recorder::Recorder::new_side(sid, p, crate::lobject::clvalue((*(*L).ci).func), pc, base, max_len, header, end, (ptag, k), sframes, side_top);
+            let ci = (*L).ci;
+            let mut rec = recorder::Recorder::new_side(sid, (*ci).p, crate::lobject::clvalue((*ci).func), pc, base, max_len, header, end, (ptag, k), sframes, side_top);
             rec.set_state(L);
             RECORDER.with(|r| *r.borrow_mut() = Some((rec, base)));
             begin_recording(L);
@@ -953,9 +955,6 @@ fn cycle_heuristics() -> bool {
 
 #[inline]
 fn cycles() -> u64 {
-    if !cycle_heuristics() {
-        return 0;
-    }
     #[cfg(target_arch = "x86_64")]
     unsafe {
         std::arch::x86_64::_rdtsc()
@@ -1144,23 +1143,26 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
     }
     let depth = ci_depth(L);
     let cell = &mut *(ctr as *mut LoopCell);
+    let timed = cycle_heuristics();
     // the cached trace: run it, and handle the common exits right here
     if cell.entry != 0 && cell.gen == state::generation() && !is_recording() && (*L).stack_last.offset_from(base) >= cell.need as isize {
         let f: compiler::TraceFn = std::mem::transmute(cell.entry);
-        let t0 = cycles();
+        let t0 = if timed { cycles() } else { 0 };
         let ex = f(base, L);
-        let ran = cycles().wrapping_sub(t0);
+        let ran = if timed { cycles().wrapping_sub(t0) } else { 0 };
         if ex == trace::EXIT_LEFT_VM {
             return 0;
         }
         let k = ex & 0xffff;
-        if base == (*L).base && ex & 0x8000_0000 == 0 && ((ex >> 16) & 0x7fff) as u16 == cell.tag && k < cell.nexits {
+        if ex & 0x8000_0000 == 0 && ((ex >> 16) & 0x7fff) as u16 == cell.tag && k < cell.nexits {
             let e = *cell.exits.add(k as usize);
             let seen = cell.seen.add(k as usize);
-            if e & trace::FAST_EXIT != 0 && *seen >= FAST_AFTER {
+            if e & trace::FAST_EXIT != 0 && *seen >= FAST_AFTER && base == (*L).base {
                 debug::log(debug::Event::SideExit { id: 0, snap: ex });
                 *ctr = 1;
-                note_run(cell, ran);
+                if timed {
+                    note_run(cell, ran);
+                }
                 let npc = code.add((e & !trace::FAST_EXIT) as usize);
                 return if native_entry(p, npc) { npc as usize } else { run_until_native(L, npc, depth) };
             }
@@ -1170,11 +1172,15 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
             let seen = cell.seen.add(k as usize);
             *seen = (*seen).saturating_add(1);
         }
-        LAST_RUN.set(ran);
+        if timed {
+            LAST_RUN.set(ran);
+        }
         let id = state::with(|s| s.traces.get(&(p as usize, header)).map(|t| t.id)).unwrap_or(trace::TraceId(0));
         let resume = handle_exit(L, header, base, id, ex, false).unwrap_or(header);
         *ctr = 1;
-        note_run(cell, ran);
+        if timed {
+            note_run(cell, ran);
+        }
         return if resume == RESUME_FRAME {
             run_until_native(L, (*(*L).ci).savedpc, depth)
         } else {
@@ -1182,12 +1188,14 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
             if is_recording() || !native_entry(p, npc) { run_until_native(L, npc, depth) } else { npc as usize }
         };
     }
-    LAST_RUN.set(u64::MAX);
+    if timed {
+        LAST_RUN.set(u64::MAX);
+    }
     let resume = on_backedge(L, p, header, base).unwrap_or(header);
     if resume == LEFT_VM {
         return 0;
     }
-    let ran = LAST_RUN.get();
+    let ran = if timed { LAST_RUN.get() } else { u64::MAX };
     // cache the loop's trace for the next entries
     state::with(|s| {
         if let Some(t) = s.traces.get(&(p as usize, header)) {
@@ -1312,9 +1320,12 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
         }
         let depth = ci_depth(L);
         let f: compiler::TraceFn = std::mem::transmute(cell.entry);
-        let t0 = cycles();
+        let timed = cycle_heuristics();
+        let t0 = if timed { cycles() } else { 0 };
         let ex = f(base, L);
-        LAST_RUN.set(cycles().wrapping_sub(t0));
+        if timed {
+            LAST_RUN.set(cycles().wrapping_sub(t0));
+        }
         return func_exit(L, p, ex, cell, depth);
     }
     // recorded once the function calls itself often enough
@@ -1455,9 +1466,6 @@ pub fn takeover() -> bool {
 /// A trace run from native code took `ran` cycles: is it worth entering
 /// from here? (a short loop is left native for a while)
 fn note_run(cell: &mut LoopCell, ran: u64) {
-    if !cycle_heuristics() {
-        return;
-    }
     cell.entries += 1;
     cell.cycles += ran;
     if cell.entries >= 64 {
