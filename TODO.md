@@ -2,7 +2,7 @@
 
 The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
 
-Last updated 2026-12-05. `main` is at `e41483f`.
+Last updated 2026-12-05. `main` is at `460c56e` (plus a README update).
 
 **Owners:** **[sol]** means assigned to sol (GPT-6.2-sol): it pushes `sol/<task>` branches and Claude reviews, tests and merges them. **[claude]** means Claude. **[open]** means nobody has it yet.
 
@@ -12,14 +12,22 @@ Last updated 2026-12-05. `main` is at `e41483f`.
 - Merged `trace-record-speed`: recording on `many.lua` dropped from ~85 to 52 ms.
 - Merged `string-sub` (the cache is keyed by truncated integer bounds) and `tostring-concat` (direct prefix + number formatting).
 - For each of those, Claude reviewed the code, checked that the IR is identical on n-body and fannkuch, checked the edge cases against C++, and ran the full suite.
-- [claude] The optimizer's cleanup loop after narrowing now stops early, as the main loop already did. Same IR, small gain (~2%). The full suite is running; it gets pushed when green.
+- [claude] The optimizer's cleanup loop after narrowing now stops early, as the main loop already did. Same IR, small gain (~2%). Pushed (`aef7be4`).
+- [claude] **Fixed three wrong-code bugs in the tracing JIT** (`460c56e`), each with a regression test that fails without its fix:
+  1. The old `SHORT_TRIP` crash: a value needed only by the exit of an instruction that calls out was not kept alive across the call.
+  2. The concat cache inside inlined calls used the wrong frame base: lost upvalue updates and wrong results.
+  3. Loads through upvalue pointers were hoisted out of loops that store upvalues.
+- [claude] New stress switch `LUAU_TRACE_SHORTTRIP=0`: traces are entered even on a loop's last iterations, which exercises exits much harder.
+- [claude] `safe_run.ps1` now reports real exit codes; it used to print an empty one, so crashes only showed up as output differences.
+- [claude] README: fresh tracing-JIT numbers against C++ and LuaJIT; removed the stale "can't trace yet" list.
 
 ## 1. Release and docs
 
 - [ ] [claude] **Release v0.2.0.**
   - The version bump to 0.2.0 is in the working tree (every crate pin updated) but not committed. **Waiting on your OK** to commit it.
   - Then: tag `v0.2.0`, build `luau.exe` and `luau-compile.exe`, zip them as in v0.1.0, and publish the GitHub release. The draft notes are in the scratchpad (`release_v020.md`).
-- [ ] [open] **README.** Refresh the benchmark tables and the roadmap. The tracing JIT row still says "LuaJIT 2-4x ahead"; it's now at parity or ahead at steady state.
+- [x] README: tracing-JIT table and roadmap row refreshed (2026-12-05).
+- [ ] [open] README: refresh the method-JIT table against C++ Luau, and the 158/222 count, after a full 222-benchmark run.
 
 ## 2. Tracing JIT (`LUAU_TRACE=1`) against LuaJIT
 
@@ -50,20 +58,26 @@ On the 3-run scores we still trail: spectral-norm ~1.07, fannkuch-redux ~1.02, b
 - [ ] [open] Exit stubs still generated per exit: sunk-table exits (`materialize`), the interrupt exit and deferred conversions.
 - [ ] [open] Keep `int64` loop variables in registers across iterations (README roadmap).
 - [ ] [open] Decide whether the tracing JIT can be on by default: the full suite plus the 222-benchmark run with `LUAU_TRACE=1`, with no regressions against the method JIT.
-- [ ] [open] Latent bug: a `SHORT_TRIP` change once crashed `tests/jit/jit_deopt.lua`. It was reverted; the root cause is unknown.
+- [x] The old `SHORT_TRIP` crash: found and fixed (live values across calls with exits).
+- [ ] [sol] **Flaky crash**, about 1 run in 15: `LUAU_TRACE_SHORTTRIP=0 LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=2 luau.exe tc/mand.lua` (and `tc/mand6.lua`) segfaults. It's timing dependent; make tracing deterministic first (`sol/deterministic-traces`), then fix it.
+- [ ] [open] **Hang with tracing on the plain interpreter** (`--no-codegen` + `LUAU_TRACE=1`, hot-loop thresholds 2/1/56). The negative-step loop `for i = n, 1, -3 do x = 7 - (i - x) end` (in `tc/accum.lua`, also `tests/trace/trace_int_accumulator.lua`) never finishes: the trace keeps exiting through its entry snapshot (snap 2) and the loop makes no progress.
+  - It goes away with `LUAU_TRACE_NOICTL=1` or `LUAU_TRACE_NOMODPHI=1`. With the method JIT (the default) it's correct.
+  - It's old: the Nov 30 build has it too.
+  - Start by comparing the loop slots the interpreter hands the trace with what the method JIT hands it (integer loop control with a negative step).
+- [ ] [open] Add to the suite: the stress modes that found these bugs (`LUAU_TRACE_SHORTTRIP=0` with hot-loop 56 and 2, and `--no-codegen` with hot-loop 2), over `tests/jit`, `tests/trace` and the trace corpus, compared against the interpreter with addresses normalised.
 
 ## 3. Everyday operations against LuaJIT (ns per operation)
 
 | Operation | Ours | LuaJIT | Status |
 |---|---|---|---|
 | `table.insert` / `t[#t+1]=` | ~10 | 5 | mostly structural (16-byte values against 8-byte ones); sol's attempt showed no gain |
-| `string.sub` | ~3.5 → ? | 2.0 | sol's integer-keyed cache merged; re-measure |
-| `tostring` + concat | ~76 → ? | 64 | sol's direct prefix formatting merged; re-measure |
-| `string.format` | ~85–92 | 67 | three fast paths merged; the rest is string interning (`luaS_hash` must not change) |
+| `string.sub` | 2.6–2.9 | 1.5 | improved from 3.5 by sol's integer-keyed cache |
+| `tostring` + concat | **58.5** | 65.5 | **now faster than LuaJIT** (was 76) |
+| `string.format` | 80–87 | 67 | three fast paths merged; the rest is string interning (`luaS_hash` must not change) |
 | `pairs` / `ipairs` | 2.3 / 0.8–1.4 | 1.5 / 0.5 | sol's attempt showed no gain |
 | `string.upper` (constant input) | 1.4 | 0.5 | |
 
-- [ ] [open] Re-measure this table (`ops.lua` / `ops_lj.lua`) after the merges.
+- [x] Re-measured (2026-12-05).
 
 ## 4. C++ Luau's benchmark suite (method JIT, the default)
 
