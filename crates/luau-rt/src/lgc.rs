@@ -98,9 +98,16 @@ unsafe fn makewhite(g: *const global_State, o: *mut GCObject) {
 
 #[inline(always)]
 pub unsafe fn luaC_init(L: *mut lua_State, o: *mut GCObject, tt: i32) {
-    (*o).marked = luaC_white((*L).global);
-    (*o).tt = tt as u8;
-    (*o).memcat = (*L).activememcat;
+    o.write(luaC_newheader(L, tt));
+}
+
+#[inline(always)]
+pub(crate) unsafe fn luaC_newheader(L: *mut lua_State, tt: i32) -> GCheader {
+    GCheader {
+        tt: tt as u8,
+        marked: luaC_white((*L).global),
+        memcat: (*L).activememcat,
+    }
 }
 
 #[inline(always)]

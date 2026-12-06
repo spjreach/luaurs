@@ -19,7 +19,7 @@ pub const LUA_SIZECLASSES: usize = 40;
 const K_MAX_SMALL_SIZE: usize = 1024;
 const K_LARGE_PAGE_THRESHOLD: usize = 512;
 const K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION: usize = 24;
-const K_SMALL_PAGE_SIZE: usize = luau_common::fastalloc::SMALL_VM_PAGE_SIZE;
+const K_SMALL_PAGE_SIZE: usize = 16 * 1024 - K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION;
 const K_LARGE_PAGE_SIZE: usize = 32 * 1024 - K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION;
 const K_BLOCK_HEADER: usize = 8;
 /// GC pages keep the free list link right after the GC header.

@@ -32,11 +32,8 @@ const CHUNK: usize = 1 << 20;
 /// Largest request cached in the medium classes (bigger ones go straight
 /// to the system allocator).
 pub const MAX_MEDIUM: usize = 4 << 20;
-/// Bytes requested for a small VM page, leaving room for allocator metadata.
-pub const SMALL_VM_PAGE_SIZE: usize = 16 * 1024 - 24;
 /// Medium classes: four per power of two over (1KB, 4MB].
-const REGULAR_MEDIUM_CLASSES: usize = 48;
-const MEDIUM_CLASSES: usize = REGULAR_MEDIUM_CLASSES + cfg!(windows) as usize;
+const MEDIUM_CLASSES: usize = 48;
 /// Most bytes of freed medium blocks a thread keeps for reuse.
 const MEDIUM_CACHE_CAP: usize = 64 << 20;
 
@@ -89,11 +86,6 @@ fn is_medium(layout: &Layout) -> bool {
 /// Medium class of a request in (MAX_SMALL, MAX_MEDIUM]: (index, class size).
 #[inline(always)]
 fn medium_class(size: usize) -> (usize, usize) {
-    // Preserve the VM's allowance for the Windows heap header. The regular
-    // class rounds this request up to 16 KiB before adding that header.
-    if cfg!(windows) && size == SMALL_VM_PAGE_SIZE {
-        return (REGULAR_MEDIUM_CLASSES, size);
-    }
     let e = (usize::BITS - 1 - (size - 1).leading_zeros()) as usize; // 2^e < size <= 2^(e+1)
     let step = 1usize << (e - 2);
     let k = (size - (1 << e)).div_ceil(step); // 1..=4
@@ -423,12 +415,8 @@ mod tests {
         assert_eq!(medium_class(1281), (1, 1536));
         assert_eq!(medium_class(2048), (3, 2048));
         assert_eq!(medium_class(2049), (4, 2560));
-        assert_eq!(medium_class(MAX_MEDIUM).0, REGULAR_MEDIUM_CLASSES - 1);
+        assert_eq!(medium_class(MAX_MEDIUM).0, MEDIUM_CLASSES - 1);
         assert_eq!(medium_class(MAX_MEDIUM).1, MAX_MEDIUM);
-        if cfg!(windows) {
-            assert_eq!(medium_class(SMALL_VM_PAGE_SIZE), (REGULAR_MEDIUM_CLASSES, SMALL_VM_PAGE_SIZE));
-            assert_ne!(medium_class(SMALL_VM_PAGE_SIZE).0, medium_class(SMALL_VM_PAGE_SIZE + 1).0);
-        }
     }
 
     #[test]

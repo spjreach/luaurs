@@ -603,26 +603,26 @@ pub unsafe fn luaH_new(L: *mut lua_State, narray: i32, nhash: i32) -> *mut LuaTa
     let colo = if nhash == 0 && narray > 0 && narray <= COLO_MAX { narray } else { 0 };
     let size = std::mem::size_of::<LuaTable>() + colo as usize * std::mem::size_of::<TValue>();
     let t = luaM_newgco_(L, size, (*L).activememcat) as *mut LuaTable;
-    luaC_init(L, t as *mut GCObject, LUA_TTABLE);
-    (*t).metatable = ptr::null_mut();
-    (*t).tmcache = !0;
-    (*t).array = ptr::null_mut();
-    (*t).sizearray = 0;
-    (*t).lastfree = 0;
-    (*t).lsizenode = 0;
-    (*t).readonly = 0;
-    (*t).safeenv = 0;
-    (*t).nodemask8 = 0;
-    (*t).node = dummynode();
-    (*t).gclist = ptr::null_mut();
-    (*t).colo = colo as u8;
+    let array = if colo > 0 { colo_ptr(t) } else { ptr::null_mut() };
+    t.write(LuaTable {
+        hdr: luaC_newheader(L, LUA_TTABLE),
+        tmcache: !0,
+        readonly: 0,
+        safeenv: 0,
+        lsizenode: 0,
+        nodemask8: 0,
+        colo: colo as u8,
+        sizearray: colo,
+        lastfree: 0,
+        metatable: ptr::null_mut(),
+        array,
+        node: dummynode(),
+        gclist: ptr::null_mut(),
+    });
     if colo > 0 {
-        let a = colo_ptr(t);
         for i in 0..colo as usize {
-            setnilvalue(a.add(i));
+            setnilvalue(array.add(i));
         }
-        (*t).array = a;
-        (*t).sizearray = colo;
     } else if narray > 0 {
         setarrayvector(L, t, narray);
     }
