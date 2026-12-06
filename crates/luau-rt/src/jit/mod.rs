@@ -351,14 +351,18 @@ unsafe fn handle_exit(L: *mut lua_State, p: *mut Proto, header: u32, base: StkId
                 eprintln!("storm-exit frames={} header={} k0={} tries={} sides={}", !sn_frames_empty, pc == header, k == 0, tries, nsides);
             }
             let root = s.traces.get_mut(&key).unwrap();
+            let timed = cycle_heuristics();
             if count_storm {
-                root.side_exits += 1;
-                root.storm_cycles += run;
+                root.side_exits = root.side_exits.saturating_add(1);
+                if timed {
+                    root.storm_cycles = root.storm_cycles.saturating_add(run);
+                }
+            } else if !timed {
+                // Normal exits break a streak of exits that cannot be continued.
+                root.side_exits = 0;
             }
-            // a trace is dropped for a re-record when its exits that can't
-            // be continued come often and quickly (a trace running a long
-            // time between them is still worth it)
-            let storm = root.side_exits >= EXIT_STORM_LIMIT && root.storm_cycles / (root.side_exits as u64) < STORM_CYCLES;
+            let storm = root.side_exits >= EXIT_STORM_LIMIT
+                && (!timed || root.storm_cycles / u64::from(root.side_exits) < STORM_CYCLES);
             (storm, pc, frames.clone(), side.map(|x| (x, root.end_pc, frames.map(|f| f.frames).unwrap_or_default())), top)
         });
         if storm {
@@ -931,7 +935,15 @@ const MIN_TRACE_CYCLES: u64 = 800;
 static LAST_RUN: Cell<u64> = Cell::new(u64::MAX);
 
 #[inline(always)]
+fn cycle_heuristics() -> bool {
+    crate::trace_flag!("LUAU_TRACE_CYCLES")
+}
+
+#[inline]
 fn cycles() -> u64 {
+    if !cycle_heuristics() {
+        return 0;
+    }
     #[cfg(target_arch = "x86_64")]
     unsafe {
         std::arch::x86_64::_rdtsc()
@@ -1431,18 +1443,16 @@ pub fn takeover() -> bool {
 /// A trace run from native code took `ran` cycles: is it worth entering
 /// from here? (a short loop is left native for a while)
 fn note_run(cell: &mut LoopCell, ran: u64) {
+    if !cycle_heuristics() {
+        return;
+    }
     cell.entries += 1;
     cell.cycles += ran;
     if cell.entries >= 64 {
         let short = cell.cycles / (cell.entries as u64) < MIN_TRACE_CYCLES;
         cell.entries = 0;
         cell.cycles = 0;
-        // (off unless LUAU_TRACE_CYCLES: timing noise near the threshold
-        // left loops whose traces are far faster than native code native
-        // for 65536 iterations - mandel ran 5x slower on such runs - and no
-        // benchmark measured a gain from it)
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if short && *ON.get_or_init(|| crate::trace_flag!("LUAU_TRACE_CYCLES")) {
+        if short {
             // stay native (look again in a while)
             cell.ctr = 1 << 16;
         }
