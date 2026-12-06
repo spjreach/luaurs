@@ -1,6 +1,8 @@
 """Tiny sampling profiler for Windows x64: suspends the target's threads
 every ~1 ms, reads RIP, maps it to symbols (nm of the exe).
-usage: python winprof.py <exe> <args...>   (prints top functions)"""
+usage: python winprof.py <exe> <args...>   (prints top functions)
+With LUAU_TRACE=1, samples in trace code are attributed to traces (it sets
+LUAU_TRACE_ADDR=1 for that: the traces' address ranges go to stderr)."""
 import os, ctypes, ctypes.wintypes as wt, subprocess, sys, time, bisect, collections, re
 
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -60,7 +62,10 @@ def main():
     addrs = [s[0] for s in syms]
     pref = image_base(exe)
     errf = open(os.environ.get('WINPROF_ERR', 'winprof_err.txt'), 'w')
-    p = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=errf)
+    env = dict(os.environ)
+    if env.get('LUAU_TRACE'):
+        env.setdefault('LUAU_TRACE_ADDR', '1')
+    p = subprocess.Popen(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=errf, env=env)
     hproc = k32.OpenProcess(0x0410 | 0x1F0FFF, False, p.pid)
     base = module_base(hproc) or pref
     delta = base - pref
