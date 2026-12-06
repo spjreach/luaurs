@@ -153,8 +153,16 @@ pub unsafe fn luaC_threadbarrier(L: *mut lua_State) {
 
 #[inline(always)]
 unsafe fn markvalue(g: *mut global_State, o: *const TValue) {
-    if iscollectable(o) && iswhite(gcvalue(o)) {
-        reallymarkobject(g, gcvalue(o));
+    if iscollectable(o) {
+        let obj = gcvalue(o);
+        if iswhite(obj) {
+            if (*obj).tt as i32 == LUA_TTABLE {
+                white2gray(obj);
+                linkgraytable(g, obj);
+            } else {
+                reallymarkobject(g, obj);
+            }
+        }
     }
 }
 
@@ -170,6 +178,12 @@ unsafe fn removeentry(n: *mut LuaNode) {
     if (*n).key.tt() >= LUA_TSTRING {
         (*n).key.set_tt(LUA_TDEADKEY);
     }
+}
+
+#[inline(always)]
+unsafe fn linkgraytable(g: *mut global_State, o: *mut GCObject) {
+    (*(o as *mut LuaTable)).gclist = (*g).gray;
+    (*g).gray = o;
 }
 
 unsafe fn reallymarkobject(g: *mut global_State, o: *mut GCObject) {
@@ -197,8 +211,7 @@ unsafe fn reallymarkobject(g: *mut global_State, o: *mut GCObject) {
             (*g).gray = o;
         }
         LUA_TTABLE => {
-            (*(o as *mut LuaTable)).gclist = (*g).gray;
-            (*g).gray = o;
+            linkgraytable(g, o);
         }
         LUA_TTHREAD => {
             (*(o as *mut lua_State)).gclist = (*g).gray;
@@ -241,6 +254,14 @@ unsafe fn gettablemode<'a>(g: *mut global_State, h: *mut LuaTable) -> Option<&'a
     }
 }
 
+#[inline(always)]
+unsafe fn markarray(g: *mut global_State, array: *const TValue, mut size: i32) {
+    while size > 0 {
+        size -= 1;
+        markvalue(g, array.add(size as usize));
+    }
+}
+
 unsafe fn traversetable(g: *mut global_State, h: *mut LuaTable) -> bool {
     let mut weakkey = false;
     let mut weakvalue = false;
@@ -259,11 +280,7 @@ unsafe fn traversetable(g: *mut global_State, h: *mut LuaTable) -> bool {
         return true;
     }
     if !weakvalue {
-        let mut i = (*h).sizearray;
-        while i > 0 {
-            i -= 1;
-            markvalue(g, (*h).array.add(i as usize));
-        }
+        markarray(g, (*h).array, (*h).sizearray);
     }
     let mut i = sizenode(h);
     while i > 0 {
@@ -430,6 +447,14 @@ unsafe fn propagatemark(g: *mut global_State) -> usize {
         LUA_TTABLE => {
             let h = o as *mut LuaTable;
             (*g).gray = (*h).gclist;
+            // Without a metatable or hash part, only the array needs
+            // marking. Visit it in the same order and charge the same work.
+            if (*h).metatable.is_null() && (*h).node == dummynode() {
+                let size = (*h).sizearray;
+                markarray(g, (*h).array, size);
+                return std::mem::size_of::<LuaTable>()
+                    + std::mem::size_of::<TValue>() * size as usize;
+            }
             if traversetable(g, h) {
                 black2gray(o);
             }
