@@ -866,10 +866,14 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     let mul = matches!(inst.op, Op::MulI64(..));
                     // (commutative ones with the constant first: swapped)
                     let (x, y) = if !sub && kv(*x).is_some() { (*y, *x) } else { (*x, *y) };
-                    if kv(x).is_some() {
-                        return Err("I64 op with a constant first operand".into());
-                    }
-                    let xr = g(x)?;
+                    // (`k - y`, or both constant: the constant goes in
+                    // rcx, a scratch register, as the first operand)
+                    let xr = if let Some(c) = kv(x) {
+                        a.mov_ri64(R::Rcx, c as i64 as u64);
+                        R::Rcx
+                    } else {
+                        g(x)?
+                    };
                     if let Some(c) = kv(y) {
                         if mul {
                             a.imul64_rri(d, xr, c);
@@ -882,7 +886,9 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     } else {
                         let yr = g(y)?;
                         // in rcx: d may be either operand
-                        a.mov_rr(R::Rcx, xr);
+                        if xr != R::Rcx {
+                            a.mov_rr(R::Rcx, xr);
+                        }
                         if mul {
                             a.imul64_rr(R::Rcx, yr);
                         } else {
