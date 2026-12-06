@@ -57,8 +57,8 @@ pub struct Asm {
     pub code: Vec<u8>,
     labels: Vec<Option<u32>>,
     fixups: Vec<(u32, Label)>,
-    /// index register for the next memory operand: `[base + index + disp]`
-    pidx: Option<R>,
+    /// Index register and SIB scale for the next memory operand.
+    pidx: Option<(R, u8)>,
 }
 
 impl Asm {
@@ -115,12 +115,17 @@ impl Asm {
     #[inline]
     /// The next memory operand gets `index` added (scale 1).
     pub fn set_index(&mut self, index: R) {
-        debug_assert!(self.pidx.is_none() && index != R::Rsp);
-        self.pidx = Some(index);
+        self.set_index_scaled(index, 0);
+    }
+
+    /// The next memory operand adds `index * (1 << scale)`.
+    pub fn set_index_scaled(&mut self, index: R, scale: u8) {
+        debug_assert!(self.pidx.is_none() && index != R::Rsp && scale <= 3);
+        self.pidx = Some((index, scale));
     }
 
     fn rex(&mut self, w: bool, reg: u8, index: u8, base: u8, force: bool) {
-        let index = index | self.pidx.map_or(0, |r| r as u8);
+        let index = index | self.pidx.map_or(0, |(r, _)| r as u8);
         let v = 0x40 | ((w as u8) << 3) | (((reg >> 3) & 1) << 2) | (((index >> 3) & 1) << 1) | ((base >> 3) & 1);
         if v != 0x40 || force {
             self.byte(v);
@@ -130,10 +135,10 @@ impl Asm {
     /// ModRM (+SIB) + disp32 for `[base + disp]` with the given reg field.
     fn mem(&mut self, reg: u8, base: R, disp: i32) {
         let b = base as u8;
-        if let Some(x) = self.pidx.take() {
+        if let Some((x, scale)) = self.pidx.take() {
             let md = if disp == 0 && b & 7 != 5 { 0 } else if (-128..=127).contains(&disp) { 1 } else { 2 };
             self.byte((md << 6) | ((reg & 7) << 3) | 4);
-            self.byte(((x as u8 & 7) << 3) | (b & 7));
+            self.byte((scale << 6) | ((x as u8 & 7) << 3) | (b & 7));
             match md {
                 1 => self.byte(disp as i8 as u8),
                 2 => self.dword(disp as u32),
@@ -1001,6 +1006,12 @@ impl Asm {
         self.vex(3, dst.0, a.0, b.0);
         self.byte(op);
         self.modrm_rr(dst.0, b.0);
+    }
+    /// AVX signed r32 to scalar double, copying the high lane from upper.
+    pub fn vcvtsi2sd(&mut self, dst: X, upper: X, src: R) {
+        self.vex(3, dst.0, upper.0, src as u8);
+        self.byte(0x2a);
+        self.modrm_rr(dst.0, src as u8);
     }
     /// AVX scalar double op `dst = a op qword [base + disp]`
     pub fn vsd_rm(&mut self, op: u8, dst: X, a: X, base: R, disp: i32) {
