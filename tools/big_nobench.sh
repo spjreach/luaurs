@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
-: "${LUAU_REF:?Set LUAU_REF to the C++ Luau executable}"
+# (CI has no C++ Luau: everything runs except the fuzzer against it)
+if [[ -z ${LUAU_REF:-} && ${CI:-} != true ]]; then
+    echo "Set LUAU_REF to the C++ Luau executable" >&2
+    exit 2
+fi
 case $(uname -s) in
     MINGW*|MSYS*|CYGWIN*) ;;
     *) echo "The trace matrix requires Windows PowerShell." >&2; exit 2 ;;
@@ -73,7 +77,12 @@ for hot in 56 2; do
         LUAU_TRACE_HOTLOOP=$hot TRACE=1 STRESS=1 SUITE=$suite bash tools/jitdiff.sh
     done
 done
-for seed in 11 22 33 44 55 66; do
+seeds="11 22 33 44 55 66"
+if [[ -z ${LUAU_REF:-} ]]; then
+    echo "fuzz: skipped (no LUAU_REF)"
+    seeds=
+fi
+for seed in $seeds; do
     if ! PYTHONIOENCODING=utf-8 timeout 900 python tools/fuzz/fuzz.py --seed "$seed" \
         --count 100 --trace --trace-hotloop 2 > "$temp/fuzz" 2>&1; then
         cat "$temp/fuzz"

@@ -68,3 +68,8 @@ jobs:
       - name: JIT differential tests
         shell: bash
         run: bash tools/jitdiff.sh
+
+      - name: Tracing JIT suite (trace matrix, stress modes, differential tests)
+        shell: bash
+        # (without LUAU_REF: everything but the fuzzer against C++ Luau)
+        run: bash tools/big_nobench.sh
