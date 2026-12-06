@@ -12,7 +12,8 @@ runner=$(cygpath -aw tools/safe_run.ps1)
 out=$(cygpath -aw "$temp/stdout")
 failed=0
 count=0
-for case in strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache; do
+cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache"
+for case in $cases; do
     script="tools/tc/$case.lua"
     for regs in 99 1; do
         for hot in 56 2 1; do
@@ -22,6 +23,26 @@ for case in strfmt hpairs strops append fields tostr strget regentry rectrace se
                 [[ $result != "exit 0" && $result != "exit 1" ]] ||
                 ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
                 echo "$case BAD regs=$regs hotloop=$hot ($result)" >&2
+                failed=$((failed + 1))
+            fi
+        done
+    done
+done
+# stress: tracing on the plain interpreter, and traces entered even on a
+# loop's last iterations
+for case in $cases; do
+    script="tools/tc/$case.lua"
+    for mode in interp shorttrip; do
+        for hot in 56 2; do
+            count=$((count + 1))
+            flags= shorttrip=1
+            [[ $mode = interp ]] && flags=--no-codegen
+            [[ $mode = shorttrip ]] && shorttrip=0
+            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_SHORTTRIP=$shorttrip LUAU_TRACE_HOTLOOP=$hot \
+                powershell -NoProfile -ExecutionPolicy Bypass -File "$runner" -Script "$script" -Out "$out" -Flags "$flags") ||
+                [[ $result != "exit 0" && $result != "exit 1" ]] ||
+                ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
+                echo "$case BAD $mode hotloop=$hot ($result)" >&2
                 failed=$((failed + 1))
             fi
         done
@@ -45,6 +66,13 @@ for hot in 56 2 1; do
     LUAU_TRACE_HOTLOOP=$hot TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
 done
 LUAU_TRACE_REGS=1 TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
+# stress: tracing on the plain interpreter, and traces entered even on a
+# loop's last iterations (LUAU_TRACE_SHORTTRIP=0)
+for hot in 56 2; do
+    for suite in tests/jit tests/trace; do
+        LUAU_TRACE_HOTLOOP=$hot TRACE=1 STRESS=1 SUITE=$suite bash tools/jitdiff.sh
+    done
+done
 for seed in 11 22 33 44 55 66; do
     if ! PYTHONIOENCODING=utf-8 timeout 900 python tools/fuzz/fuzz.py --seed "$seed" \
         --count 100 --trace --trace-hotloop 2 > "$temp/fuzz" 2>&1; then

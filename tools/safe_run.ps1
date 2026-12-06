@@ -1,9 +1,10 @@
-param([string]$Script, [string]$Out, [int]$MaxMB = 1024, [int]$MaxSec = 30)
+param([string]$Script, [string]$Out, [int]$MaxMB = 1024, [int]$MaxSec = 30, [string]$Flags = '')
 # Runs luau.exe on $Script (env vars inherited), killing it if it uses more than
 # $MaxMB of memory or runs longer than $MaxSec. Prints the exit code (or KILLED).
+# $Flags: extra luau.exe arguments before the script (for example --no-codegen).
 $ErrorActionPreference = 'Stop'
 $exe = if ($env:LUAU_BIN) { $env:LUAU_BIN } else { Join-Path $PSScriptRoot '../target/release/luau.exe' }
-$p = Start-Process -FilePath $exe -ArgumentList ("`"$Script`"") -WindowStyle Hidden -PassThru -RedirectStandardOutput $Out -RedirectStandardError "$Out.err"
+$p = Start-Process -FilePath $exe -ArgumentList (("$Flags `"$Script`"").Trim()) -WindowStyle Hidden -PassThru -RedirectStandardOutput $Out -RedirectStandardError "$Out.err"
 try { $p.PriorityClass = 'Idle' } catch { if (-not $p.HasExited) { throw } }
 # (reading the handle now makes ExitCode available after the process ends)
 $null = $p.Handle
