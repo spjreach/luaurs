@@ -39,7 +39,7 @@ Claude:
 - [ ] [Claude] Clean rerun on `main` with the fixed `benchrep.sh` when the machine is quiet, then refresh the README count.
 - [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
 - [ ] [sol] metamethod-call: metatable arithmetic 1.12-1.15x C++: profile shows the cost spread over the metamethod call path (`callTMres` 35%, `native_enter`/`native_return` 16%).
-- [ ] [sol] table-find: `table.find` over numbers 1.12x: the time is in the array scan; a branch-free scan was slower (5.0 vs 4.7 ms), keep the current one.
+- [x] [sol] table-find: `table.find` over numbers 1.12x: an SSE2 pair scan reduces the numeric array scan cost on x86-64. Mixed types, nil terminators, and the remaining element types use scalar comparisons.
 - [ ] [open] Exit-stub emission is ~25 ms on many.lua, spread over 1.1M snapshot entries (no per-exit stubs left but the interrupt ones): chaining restore tables between snapshots is the way to cut it.
 
 - [ ] [open] Carry registers across `while`/`repeat` loops too: not useful alone. Carrying needs a loop body with no join points, and `life`'s loop has `and`/`or` branches, so it needs carries that survive join points (a register-state redesign).

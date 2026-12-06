@@ -227,6 +227,41 @@ unsafe fn luaH_getnum_hash(t: *const LuaTable, key: i32) -> *const TValue {
     luaO_nilobject()
 }
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+unsafe fn rawfindnumbers(arr: *const TValue, end: *const TValue, mut item: *const TValue, needle: f64) -> i32 {
+    use std::arch::x86_64::{_mm_cmpeq_pd, _mm_load_sd, _mm_loadh_pd, _mm_movemask_pd, _mm_set1_pd};
+
+    let needles = _mm_set1_pd(needle);
+    let last = end.sub(1);
+    while item < last {
+        let next = item.add(1);
+        let tags = ((*item).tt ^ LUA_TNUMBER) | ((*next).tt ^ LUA_TNUMBER);
+        if tags != 0 {
+            break;
+        }
+        let pair = _mm_loadh_pd(_mm_load_sd(&raw const (*item).value.n), &raw const (*next).value.n);
+        let matches = _mm_movemask_pd(_mm_cmpeq_pd(pair, needles));
+        if matches != 0 {
+            return item.offset_from(arr) as i32 + matches.trailing_zeros() as i32 + 1;
+        }
+        item = item.add(2);
+    }
+
+    // A mixed pair may contain the nil terminator before a matching number.
+    while item < end {
+        let tag = (*item).tt;
+        if tag == LUA_TNIL {
+            break;
+        }
+        if tag == LUA_TNUMBER && (*item).value.n == needle {
+            return item.offset_from(arr) as i32 + 1;
+        }
+        item = item.add(1);
+    }
+    0
+}
+
 pub unsafe fn luaH_rawfind(t: *mut LuaTable, startpos: i32, value: StkId) -> i32 {
     if (startpos as u32).wrapping_sub(1) >= (*t).sizearray as u32 {
         if (*t).node == dummynode() || startpos < 1 {
@@ -269,6 +304,12 @@ pub unsafe fn luaH_rawfind(t: *mut LuaTable, startpos: i32, value: StkId) -> i32
         }
         LUA_TNUMBER => {
             let v = (*value).value.n;
+            #[cfg(target_arch = "x86_64")]
+            {
+                let arr = (*t).array;
+                rawfindnumbers(arr, arr.add((*t).sizearray as usize), arr.add(startpos as usize - 1), v)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
             find!(LUA_TNUMBER, |e| (*e).value.n == v)
         }
         LUA_TINTEGER => {
