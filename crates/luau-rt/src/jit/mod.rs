@@ -349,7 +349,11 @@ unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::Tr
             }
             let root = s.traces.get_mut(&key).unwrap();
             let timed = cycle_heuristics();
-            if count_storm {
+            // A root entry guard fails before the loop can make progress.
+            // Other exits can follow arbitrarily many iterations, so only
+            // the optional timed policy uses them as evidence of a storm.
+            let stalled = count_storm && (timed || (tag == root.tag && k == 0));
+            if stalled {
                 root.side_exits = root.side_exits.saturating_add(1);
                 if timed {
                     root.storm_cycles = root.storm_cycles.saturating_add(run);
