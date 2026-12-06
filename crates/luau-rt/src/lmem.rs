@@ -19,7 +19,7 @@ pub const LUA_SIZECLASSES: usize = 40;
 const K_MAX_SMALL_SIZE: usize = 1024;
 const K_LARGE_PAGE_THRESHOLD: usize = 512;
 const K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION: usize = 24;
-const K_SMALL_PAGE_SIZE: usize = 16 * 1024 - K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION;
+const K_SMALL_PAGE_SIZE: usize = luau_common::fastalloc::SMALL_VM_PAGE_SIZE;
 const K_LARGE_PAGE_SIZE: usize = 32 * 1024 - K_EXTERNAL_ALLOCATOR_METADATA_REDUCTION;
 const K_BLOCK_HEADER: usize = 8;
 /// GC pages keep the free list link right after the GC header.
@@ -283,19 +283,16 @@ unsafe fn newgcoblock(L: *mut lua_State, size_class: usize) -> *mut u8 {
     if page.is_null() {
         page = newclasspage(L, freepages, ptr::addr_of_mut!((*g).allgcopages), size_class, false, false);
     }
-    let offset = (*page).free_next;
-    let (block, exhausted) = if offset >= 0 {
-        let next = offset - (*page).block_size;
-        (*page).free_next = next;
-        (page_data(page).add(offset as usize), next < 0 && (*page).free_list.is_null())
+    let block;
+    if (*page).free_next >= 0 {
+        block = page_data(page).add((*page).free_next as usize);
+        (*page).free_next -= (*page).block_size;
     } else {
-        let block = (*page).free_list;
-        let next = *(block.add(K_GCO_LINK_OFFSET) as *const *mut u8);
-        (*page).free_list = next;
-        (block, next.is_null())
-    };
+        block = (*page).free_list;
+        (*page).free_list = *(block.add(K_GCO_LINK_OFFSET) as *mut *mut u8);
+    }
     (*page).busy_blocks += 1;
-    if exhausted {
+    if (*page).free_list.is_null() && (*page).free_next < 0 {
         *freepages.add(size_class) = (*page).next;
         if !(*page).next.is_null() {
             (*(*page).next).prev = ptr::null_mut();
