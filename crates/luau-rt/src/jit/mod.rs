@@ -202,20 +202,11 @@ pub unsafe fn on_backedge(L: *mut lua_State, p: *mut Proto, header: u32, base: S
             crate::ldo::luaD_checkstack(L, n.max(1) as i32);
             base = (*L).base;
         }
-        let resume_at = move |pc: u32| -> Option<u32> {
-            if moved {
-                let ci = (*L).ci;
-                (*ci).savedpc = (*(*ci).p).code.add(pc as usize);
-                Some(RESUME_FRAME)
-            } else {
-                Some(pc)
-            }
-        };
         let f: compiler::TraceFn = std::mem::transmute(entry);
         let t0 = cycles();
         let ex = f(base, L);
         LAST_RUN.set(cycles().wrapping_sub(t0));
-        return handle_exit(L, p, header, base, id, ex, moved);
+        return handle_exit(L, header, base, id, ex, moved);
     }
     let start = state::with(|s| {
         if !s.enabled || s.traces.contains_key(&(p as usize, header)) || s.traces.len() >= s.max_traces {
@@ -242,10 +233,16 @@ pub unsafe fn on_backedge(L: *mut lua_State, p: *mut Proto, header: u32, base: S
 /// caller must reload its frame): side exit counting, side trace
 /// recording, storms, frames of inlined calls. Returns what `on_backedge`
 /// does.
-unsafe fn handle_exit(L: *mut lua_State, p: *mut Proto, header: u32, base: StkId, id: trace::TraceId, ex: u32, moved: bool) -> Option<u32> {
+unsafe fn handle_exit(L: *mut lua_State, header: u32, base: StkId, id: trace::TraceId, ex: u32, moved: bool) -> Option<u32> {
         if ex == trace::EXIT_LEFT_VM {
             return Some(LEFT_VM);
         }
+        // Linked traces and calls can leave a different frame or relocate
+        // the stack. The exit wrote its snapshot relative to the live base.
+        let entry_base = base;
+        let base = (*L).base;
+        let moved = moved || base != entry_base;
+        let p = (*(*L).ci).p;
         let resume_at = move |pc: u32| -> Option<u32> {
             if moved {
                 let ci = (*L).ci;
@@ -1142,7 +1139,7 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
             return 0;
         }
         let k = ex & 0xffff;
-        if ex & 0x8000_0000 == 0 && ((ex >> 16) & 0x7fff) as u16 == cell.tag && k < cell.nexits {
+        if base == (*L).base && ex & 0x8000_0000 == 0 && ((ex >> 16) & 0x7fff) as u16 == cell.tag && k < cell.nexits {
             let e = *cell.exits.add(k as usize);
             let seen = cell.seen.add(k as usize);
             if e & trace::FAST_EXIT != 0 && *seen >= FAST_AFTER {
@@ -1160,7 +1157,7 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
         }
         LAST_RUN.set(ran);
         let id = state::with(|s| s.traces.get(&(p as usize, header)).map(|t| t.id)).unwrap_or(trace::TraceId(0));
-        let resume = handle_exit(L, p, header, base, id, ex, false).unwrap_or(header);
+        let resume = handle_exit(L, header, base, id, ex, false).unwrap_or(header);
         *ctr = 1;
         note_run(cell, ran);
         return if resume == RESUME_FRAME {
@@ -1415,7 +1412,7 @@ unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, 
     let key = state::with(|s| s.root_key_of(tag).map(|x| x.0));
     let header = key.map_or(trace::FUNC_HEADER, |k| k.1);
     let id = state::with(|s| s.traces.get(&(p as usize, header)).map(|t| t.id)).unwrap_or(trace::TraceId(0));
-    let r = handle_exit(L, p, header, (*L).base, id, ex, true);
+    let r = handle_exit(L, header, (*L).base, id, ex, true);
     if r == Some(LEFT_VM) {
         return NATIVE_LEAVE;
     }
