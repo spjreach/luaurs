@@ -153,16 +153,8 @@ pub unsafe fn luaC_threadbarrier(L: *mut lua_State) {
 
 #[inline(always)]
 unsafe fn markvalue(g: *mut global_State, o: *const TValue) {
-    if iscollectable(o) {
-        let obj = gcvalue(o);
-        if iswhite(obj) {
-            if (*obj).tt as i32 == LUA_TTABLE {
-                white2gray(obj);
-                linkgraytable(g, obj);
-            } else {
-                reallymarkobject(g, obj);
-            }
-        }
+    if iscollectable(o) && iswhite(gcvalue(o)) {
+        reallymarkobject(g, gcvalue(o));
     }
 }
 
