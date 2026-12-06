@@ -41,6 +41,18 @@ Claude:
 - [ ] [open] `table.find` over numbers 1.12x: the time is in the array scan; a branch-free scan was slower (5.0 vs 4.7 ms), keep the current one.
 - [ ] [open] Exit-stub emission is ~25 ms on many.lua, spread over 1.1M snapshot entries (no per-exit stubs left but the interrupt ones): chaining restore tables between snapshots is the way to cut it.
 
+- [ ] [open] Carry registers across `while`/`repeat` loops too: not useful alone. Carrying needs a loop body with no join points, and `life`'s loop has `and`/`or` branches, so it needs carries that survive join points (a register-state redesign).
+
+## FFlags: one typed flag registry (idea from the user, 2026-12-06)
+
+Today: `--fflags=` is parsed by the CLI, but only a couple of Luau FFlags exist (`DebugLuauUserDefinedClasses` in the parser, `FixMathNoisePrecision` in `lmathlib.rs`). The JIT has ~97 separate `LUAU_*` environment variables, each cached on its own (`trace_flag!`, `LUAU_CODEGEN_OFF` bitmask), and none can be set from the API or listed.
+
+- [ ] [open] `luau-common/src/fflags.rs`: one registry of typed flags (bool and int), each with a name, default, description and a class: **feature** (Luau's own FFlags, same names as C++ so `--fflags=LuauX=true` works the same), **tuning** (hot-loop thresholds, max trace length, carry limits, inlining limits), **debug** (dumps, logs, the `NO<PASS>` switches).
+  - Read once into static atomics: no environment lookups or locks in hot paths (most current flags already cache; keep it that way).
+  - Set from the CLI (`--fflags=`, `--fflags-list`), from the embedding API (`luaurs::set_fflag(name, value)` before creating a state), and from the old `LUAU_*` variables as aliases, so tools and tests keep working.
+  - Flags that can change program behaviour (anything but tuning/debug) are marked so: behaviour identical to C++ Luau stays the default.
+- [ ] [open] Use the tuning flags to pick better defaults: a sweep script over `tools/benchrep.sh` / `tools/ab.sh` that tries values (hot-loop 2..200, trace length, carry limits, `CARRY_MAX_G`, side-trace limits) on the 222 benchmarks and reports the geomean. Ship the best as defaults, and keep per-workload profiles (`--fflags-profile=throughput|startup`) only if one set of defaults can't win everywhere.
+
 ## 1. Release and docs
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
