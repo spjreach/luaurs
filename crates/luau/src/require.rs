@@ -100,6 +100,9 @@ impl Requirer for ReplRequirer {
                 luau_require::luarequire_createplaceholder(L);
             }
             crate::maybe_codegen(ML);
+            if crate::GLOBAL_OPTIONS.coverage {
+                crate::coverage_track(ML, -1);
+            }
             let status = lua_resume(ML, L, 0);
             if status == LUA_OK {
                 if lua_gettop(ML) != 1 {

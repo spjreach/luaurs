@@ -179,7 +179,7 @@ unsafe fn report_error(L: *mut lua_State, status: i32) -> String {
 
 static mut COVERAGE_REFS: Vec<i32> = Vec::new();
 
-unsafe fn coverage_track(L: *mut lua_State, funcindex: i32) {
+pub(crate) unsafe fn coverage_track(L: *mut lua_State, funcindex: i32) {
     let r = lua_ref(L, funcindex);
     (*std::ptr::addr_of_mut!(COVERAGE_REFS)).push(r);
 }
