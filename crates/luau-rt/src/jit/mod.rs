@@ -636,6 +636,13 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
             }
         }
         if let Some(mut fb) = t.fallback.take() {
+            // (what was set on `t` above: without its root key, every exit
+            // of the fallback resumed at pc 0 and re-ran the function from
+            // its start, forever; without `no_int`, the fallback narrowed
+            // integers a failed entry check had turned off)
+            fb.root_key = t.root_key;
+            fb.no_int = t.no_int;
+            fb.link_cell = t.link_cell;
             prepare(&mut fb);
             root_facts(&mut fb);
             if let Ok(c) = compiler::compile(&fb, link_to) {
