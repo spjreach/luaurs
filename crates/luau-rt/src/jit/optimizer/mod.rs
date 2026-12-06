@@ -119,14 +119,21 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     check(t, "fixpoint")?;
     if narrow::run(t) | narrow::int_induction(t) | narrow::int_mod_phi(t) {
         check(t, "narrow+narrow+narrow")?;
-        // (the conversions may now be loop-invariant or common)
-        for _ in 0..3 {
-            let c = cse::run(t) | redundant::run(t) | dce::run(t) | licm::run(t);
-            check(t, "cse+redundant+dce+licm")?;
-            if !c {
+        // (the conversions may now be loop-invariant or common: the same
+        // cycle-until-quiet as above, at most 3 cycles)
+        const CLEANUP: [fn(&mut Trace) -> bool; 4] = [cse::run, redundant::run, dce::run, licm::run];
+        let mut quiet = 0;
+        for k in 0..3 * CLEANUP.len() {
+            if CLEANUP[k % CLEANUP.len()](t) {
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+            if quiet == CLEANUP.len() {
                 break;
             }
         }
+        check(t, "cse+redundant+dce+licm")?;
     }
     hoist_consts::run(t);
     check(t, "hoist_consts")?;
