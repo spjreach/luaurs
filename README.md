@@ -18,7 +18,7 @@ What you get:
 - **The full language.** It passes all 59 of Luau's own conformance tests, with the JIT on and
   with it off, and the compiler produces byte-for-byte the same bytecode as the C++ one.
 - **Speed.** On Luau's benchmark suite, the luaurs JIT beats the official C++ JIT on
-  **158 of 222 benchmarks**, is within 3% on 202 of them, and is about **21% faster overall**
+  **164 of 217 benchmarks**, is within 3% on 184 of them, and is about **23% faster overall**
   (numbers below).
 - **A Rust library.** Drop it into your Rust project, run Luau code and pass values back and
   forth in a few lines.
@@ -32,66 +32,66 @@ the C++ Luau JIT (`luau --codegen`). Each benchmark ran 3 times on the same Wind
 and the best time of each counts. "Speed vs C++" above 1 means luaurs is faster (bold when
 it's at least 3% faster).
 
-Over all 222 benchmarks that report a time (the ones below plus the micro, GC and "vibemark" sets):
+Over all 217 benchmarks that report a time (the ones below plus the micro, GC and "vibemark" sets):
 
 | | |
 |---|---|
-| luaurs faster | 158 of 222 (202 within 3%) |
-| Overall (geometric mean of time) | luaurs takes **0.79×** the time of C++ |
+| luaurs faster | 164 of 217 (184 within 3%) |
+| Overall (geometric mean of time) | luaurs takes **0.77×** the time of C++ |
 | Best case | `sha3_int64`: about 5× faster |
-| Worst case | `life`, `pcmmix`, proxy arithmetic: about 8–10% slower |
+| Worst case | proxy arithmetic: about 1.3× slower; `air`, `pcall` with yield: about 15% slower |
 
 <details>
 <summary><b>The main benchmark set, one by one</b></summary>
 
 | Benchmark | C++ Luau JIT (ms) | luaurs JIT (ms) | Speed vs C++ |
 |---|--:|--:|--:|
-| base64 | 10.82 | 9.42 | **1.15×** |
-| chess | 50.25 | 51.09 | 0.98× |
-| integers/blake2b_bit32 | 14.19 | 10.55 | **1.35×** |
-| integers/blake2b_int64 | 0.85 | 0.66 | **1.29×** |
-| integers/murmur128_bit32 | 45.48 | 33.99 | **1.34×** |
-| integers/murmur128_int64 | 0.84 | 0.67 | **1.25×** |
-| integers/pollard_rho_bit32 | 90.56 | 35.06 | **2.58×** |
-| integers/pollard_rho_int64 | 1.61 | 1.51 | **1.07×** |
-| integers/sha3_bit32 | 20.61 | 10.76 | **1.92×** |
-| integers/sha3_int64 | 4.11 | 0.87 | **4.70×** |
-| integers/sha512_bit32 | 4.12 | 3.86 | **1.07×** |
-| integers/sha512_int64 | 3.01 | 1.40 | **2.16×** |
-| integers/xxh64_bit32 | 49.78 | 37.97 | **1.31×** |
-| integers/xxh64_int64 | 1.95 | 0.82 | **2.37×** |
-| life | 21.36 | 23.14 | 0.92× |
-| matrixmult | 7.47 | 5.74 | **1.30×** |
-| mesh-normal-scalar | 17.22 | 12.97 | **1.33×** |
-| mesh-normal-vector | 6.56 | 5.77 | **1.14×** |
-| pcmmix | 0.54 | 0.58 | 0.93× |
-| qsort | 42.58 | 41.43 | 1.03× |
-| sha256 | 6.03 | 2.78 | **2.17×** |
-| shootout/ack | 28.22 | 27.13 | **1.04×** |
-| shootout/binary-trees | 16.72 | 15.92 | **1.05×** |
-| shootout/fannkuch-redux | 4.55 | 4.22 | **1.08×** |
-| shootout/fixpoint-fact | 37.01 | 38.25 | 0.97× |
-| shootout/heapsort | 11.08 | 8.48 | **1.31×** |
-| shootout/mandel | 37.11 | 38.01 | 0.98× |
-| shootout/n-body | 8.22 | 8.23 | 1.00× |
-| shootout/n-body-vector | 5.12 | 5.12 | 1.00× |
-| shootout/qt | 29.89 | 25.19 | **1.19×** |
-| shootout/queen | 0.76 | 0.56 | **1.37×** |
-| shootout/scimark | 21.34 | 21.53 | 0.99× |
-| shootout/spectral-norm | 11.21 | 4.35 | **2.58×** |
-| sieve | 109.03 | 100.77 | **1.08×** |
-| sunspider/3d-cube | 3.22 | 3.08 | **1.05×** |
-| sunspider/3d-morph | 11.98 | 2.56 | **4.68×** |
-| sunspider/3d-raytrace | 3.63 | 2.81 | **1.29×** |
-| sunspider/controlflow-recursive | 2.92 | 2.35 | **1.24×** |
-| sunspider/crypto-aes | 5.62 | 5.69 | 0.99× |
-| sunspider/fannkuch | 6.77 | 6.17 | **1.10×** |
-| sunspider/math-cordic | 4.39 | 3.06 | **1.43×** |
-| sunspider/math-partial-sums | 6.37 | 2.96 | **2.15×** |
-| sunspider/n-body-oop | 10.49 | 10.73 | 0.98× |
-| tictactoe | 63.41 | 61.10 | **1.04×** |
-| trig | 23.66 | 6.11 | **3.87×** |
-| vector-math | 2.67 | 1.78 | **1.50×** |
+| base64 | 10.81 | 8.86 | **1.22×** |
+| chess | 49.48 | 51.78 | 0.96× |
+| integers/blake2b_bit32 | 14.17 | 10.05 | **1.41×** |
+| integers/blake2b_int64 | 0.82 | 0.63 | **1.30×** |
+| integers/murmur128_bit32 | 45.33 | 33.49 | **1.35×** |
+| integers/murmur128_int64 | 0.82 | 0.59 | **1.40×** |
+| integers/pollard_rho_bit32 | 90.30 | 34.81 | **2.59×** |
+| integers/pollard_rho_int64 | 1.61 | 1.48 | **1.09×** |
+| integers/sha3_bit32 | 20.60 | 11.43 | **1.80×** |
+| integers/sha3_int64 | 4.12 | 0.85 | **4.84×** |
+| integers/sha512_bit32 | 4.05 | 3.83 | **1.06×** |
+| integers/sha512_int64 | 3.01 | 1.34 | **2.24×** |
+| integers/xxh64_bit32 | 49.75 | 39.16 | **1.27×** |
+| integers/xxh64_int64 | 1.91 | 0.75 | **2.53×** |
+| life | 21.20 | 23.05 | 0.92× |
+| matrixmult | 7.35 | 4.63 | **1.59×** |
+| mesh-normal-scalar | 15.35 | 12.05 | **1.27×** |
+| mesh-normal-vector | 6.05 | 5.50 | **1.10×** |
+| pcmmix | 0.53 | 0.57 | 0.91× |
+| qsort | 41.19 | 40.14 | 1.03× |
+| sha256 | 5.99 | 2.70 | **2.22×** |
+| shootout/ack | 27.63 | 26.39 | **1.05×** |
+| shootout/binary-trees | 16.40 | 12.02 | **1.36×** |
+| shootout/fannkuch-redux | 4.50 | 3.99 | **1.13×** |
+| shootout/fixpoint-fact | 36.66 | 39.14 | 0.94× |
+| shootout/heapsort | 10.97 | 8.30 | **1.32×** |
+| shootout/mandel | 36.72 | 39.46 | 0.93× |
+| shootout/n-body | 8.05 | 7.46 | **1.08×** |
+| shootout/n-body-vector | 4.79 | 4.92 | 0.97× |
+| shootout/qt | 29.38 | 22.42 | **1.31×** |
+| shootout/queen | 0.74 | 0.55 | **1.35×** |
+| shootout/scimark | 21.00 | 18.24 | **1.15×** |
+| shootout/spectral-norm | 11.11 | 4.55 | **2.44×** |
+| sieve | 107.39 | 108.01 | 0.99× |
+| sunspider/3d-cube | 3.19 | 2.97 | **1.07×** |
+| sunspider/3d-morph | 11.92 | 2.50 | **4.77×** |
+| sunspider/3d-raytrace | 3.57 | 2.70 | **1.32×** |
+| sunspider/controlflow-recursive | 2.88 | 1.96 | **1.47×** |
+| sunspider/crypto-aes | 5.60 | 5.61 | 1.00× |
+| sunspider/fannkuch | 6.70 | 5.92 | **1.13×** |
+| sunspider/math-cordic | 4.38 | 3.07 | **1.43×** |
+| sunspider/math-partial-sums | 6.36 | 2.96 | **2.15×** |
+| sunspider/n-body-oop | 10.47 | 10.96 | 0.96× |
+| tictactoe | 63.49 | 59.96 | **1.06×** |
+| trig | 23.58 | 5.61 | **4.20×** |
+| vector-math | 2.64 | 1.84 | **1.43×** |
 </details>
 
 Your numbers will differ with your CPU, so run them yourself (see
@@ -389,11 +389,11 @@ To compare against C++ Luau yourself, build it with its JIT enabled, point `LUAU
 ## Roadmap
 
 The goal hasn't changed since day one: **be faster than C++ Luau everywhere**, not just on
-average. Right now luaurs wins 158 of 222 benchmarks; the rest are the to-do list.
+average. Right now luaurs wins 164 of 217 benchmarks; the rest are the to-do list.
 
 | Priority | Improvement | Status |
 |---|---|---|
-| High | Close the remaining benchmark gaps: `life`, `pcmmix` (about 8%), `air` (about 7%), `table.find` loops over numbers, `n-body-vector`, `%s` string interpolation (5–8%) | In progress. Done so far: `murmur128_int64` (now 1.25× faster than C++), proxy `__index` (about 1.7× faster), `table.find` on tables and strings (now even) |
+| High | Close the remaining benchmark gaps: metatable arithmetic (table and proxy `__add` etc., 1.1–1.3×), `air` (about 14%), `life`, `pcmmix` (about 9%), `table.find` loops | In progress. Done so far: `murmur128_int64` (now 1.4× faster than C++), proxy `__index` (about 1.7× faster), loop values kept in registers (`matrixmult` 1.6×, `scimark` 1.15× faster), `table.find` over numbers with SSE2 |
 | High | Tracing JIT (LuaJIT-style, `LUAU_TRACE=1`): beat LuaJIT | Ahead of LuaJIT on all six shootout programs (see above); next is cheaper trace building (warm-up), then turning it on by default |
 | High | Keep integer (`int64`) loop variables in CPU registers across iterations | Planned (numbers and vectors already are) |
 | High | Expand JIT support beyond Windows x64 | Planned; Linux/macOS interpreter builds in progress |

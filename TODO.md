@@ -36,7 +36,7 @@ Claude:
 - [x] `--coverage` tracks required modules; more deopt/fallback tests (`jit_deopt2.lua`); CI runs the tracing suite on Windows (no C++ there: fuzzer skipped); tracing-JIT profiling switches documented in `tools/README.md`, winprof attributes trace samples itself; `tools/benchmarks/many.lua` in the repo.
 - [x] 222-benchmark run (method JIT, before the carrying change): 162 of 231 tests faster than C++, 49 slower (148 wins / 35 losses beyond 3%).
 - [x] Rerun after carrying (2026-12-06, binary of `33a40fa`): method JIT 163 faster / 44 slower / 26 even over 233 rows, geomean 0.79 (the old parser in `benchrep.sh` also turned some timing samples into extra rows; sol's `5dfd866` fixed that). The rows that looked worse (`string.gsub` short string 1.14, `table.find` 1.21, mandel 1.15) are code layout of that one binary: interleaved A/B of the pre-carrying build against `main` at `5dfd866`, 8 pairs: gsub 0.998, table.find 1.000, numbers 1.004, mandel 0.990, scimark 0.945, matrixmult 0.815.
-- [ ] [Claude] Clean rerun on `main` with the fixed `benchrep.sh` when the machine is quiet, then refresh the README count.
+- [x] Clean rerun on `main` (`590bc0d`, 2026-12-06, machine idle): 164 of 217 faster than C++, 48 slower, 184 within 3%, geomean 0.770. README tables refreshed. Slowest: proxy arithmetic 1.32, `pcall` yield 1.17, air 1.14, `TableFind: tables` 1.13 (noise: A/B against the build before `1fb858d` is 1.006), table arithmetic 1.12, gsub short string / xpcall return 1.10, life / pcmmix 1.09.
 - [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
 - [x] [sol] metamethod-call: keep numeric tag checks inline and send string operands to a separate conversion function. Unsupported tags reach the existing metamethod lookup without calling the converter.
 - [x] [sol] table-find: `table.find` over numbers 1.12x: an SSE2 pair scan reduces the numeric array scan cost on x86-64. Mixed types, nil terminators, and the remaining element types use scalar comparisons.
@@ -62,7 +62,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 ## 1. Release and docs
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
-- [ ] [open] README: refresh the method-JIT table against C++ Luau, and the 158/222 count, after a full 222-benchmark run.
+- [x] README: method-JIT table and count refreshed (164 of 217).
 - [ ] [open] Release v0.2.1 or v0.3.0 with this round.
 
 ## 2. Tracing JIT (`LUAU_TRACE=1`) against LuaJIT
