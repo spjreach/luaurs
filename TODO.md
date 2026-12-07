@@ -2,7 +2,7 @@
 
 The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
 
-Last updated 2026-12-06. `main` has sol's round-2 branches merged on top of the **v0.2.0** release (`bb40910`).
+Last updated 2026-12-07. Round 4 (below) is meant to close everything that is left; items marked **[you]** are decisions for the project owner.
 
 **Owners:** **[sol]** means assigned to sol (GPT-6.2-sol), **[claude]** Claude, **[open]** nobody yet. Both commit directly to `main` (rebase, full suite green on what is pushed, never force-push) and mark their tasks done here.
 
@@ -37,12 +37,26 @@ Claude:
 - [x] 222-benchmark run (method JIT, before the carrying change): 162 of 231 tests faster than C++, 49 slower (148 wins / 35 losses beyond 3%).
 - [x] Rerun after carrying (2026-12-06, binary of `33a40fa`): method JIT 163 faster / 44 slower / 26 even over 233 rows, geomean 0.79 (the old parser in `benchrep.sh` also turned some timing samples into extra rows; sol's `5dfd866` fixed that). The rows that looked worse (`string.gsub` short string 1.14, `table.find` 1.21, mandel 1.15) are code layout of that one binary: interleaved A/B of the pre-carrying build against `main` at `5dfd866`, 8 pairs: gsub 0.998, table.find 1.000, numbers 1.004, mandel 0.990, scimark 0.945, matrixmult 0.815.
 - [x] Clean rerun on `main` (`590bc0d`, 2026-12-06, machine idle): 164 of 217 faster than C++, 48 slower, 184 within 3%, geomean 0.770. README tables refreshed. Slowest: proxy arithmetic 1.32, `pcall` yield 1.17, air 1.14, `TableFind: tables` 1.13 (noise: A/B against the build before `1fb858d` is 1.006), table arithmetic 1.12, gsub short string / xpcall return 1.10, life / pcmmix 1.09.
-- [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
 - [x] [sol] metamethod-call: keep numeric tag checks inline and send string operands to a separate conversion function. Unsupported tags reach the existing metamethod lookup without calling the converter.
 - [x] [sol] table-find: `table.find` over numbers 1.12x: an SSE2 pair scan reduces the numeric array scan cost on x86-64. Mixed types, nil terminators, and the remaining element types use scalar comparisons.
-- [ ] [open] Exit-stub emission is ~25 ms on many.lua, spread over 1.1M snapshot entries (no per-exit stubs left but the interrupt ones): chaining restore tables between snapshots is the way to cut it.
+- Moved to round 4: carries that survive join points (`life`), exit-stub emission time.
 
-- [ ] [open] Carry registers across `while`/`repeat` loops too: not useful alone. Carrying needs a loop body with no join points, and `life`'s loop has `and`/`or` branches, so it needs carries that survive join points (a register-state redesign).
+## Round 4: finish the list (2026-12-07)
+
+Claude:
+- [ ] [Claude] Tracing JIT bad cases (section 2): ack (recursive function traces), voxelgen, stinky-richards, `SqrtSum: ^0.5`, charonvg-rgba, zef, vibechess; then compile bit32 / integer builtins inside traces.
+- [ ] [Claude] Carries that survive join points in the method JIT (`life` 1.09x, `while` loops with `and`/`or`).
+- [ ] [Claude] Exit stubs and the optimizer's structural change (section 2).
+- [ ] [Claude] Linux x64 JITs (section 7).
+- [ ] [Claude] Then a full traced benchmark run: tracing on by default only if nothing is slower than the method JIT.
+
+sol (prompt: `prompt-for-sol-4.md`):
+- [ ] [sol] metamethod-arith: proxy arithmetic 1.32x, table arithmetic 1.12x C++ (after `8d4c58c`).
+- [ ] [sol] table-marshal: `{...}` / `{n=select(...)}` / `table.pack` (method JIT `table.pack` 1.18x; traced `{...}` 3.7x).
+- [ ] [sol] pcall-paths: `pcall` with yield 1.17x, `xpcall` return 1.10x.
+- [ ] [sol] strings: `string.gsub` short string 1.10x, `%s` interpolation, `string.upper` on short input (1.4 ns against LuaJIT's 0.5).
+- [ ] [sol] air (1.14x) and pcmmix (1.09x): profile, fix what is in the runtime.
+- [ ] [sol] binary-trees first iteration (section 5).
 
 ## FFlags: one typed flag registry (idea from the user, 2026-12-06)
 
@@ -63,7 +77,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
 - [x] README: method-JIT table and count refreshed (164 of 217).
-- [ ] [open] Release v0.2.1 or v0.3.0 with this round.
+- [ ] [you] Release v0.3.0 when round 4 is done (Claude prepares the notes).
 
 ## 2. Tracing JIT (`LUAU_TRACE=1`) against LuaJIT
 
@@ -84,19 +98,19 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 | optimize | ~100 ms | 93 ms |
 | codegen | ~90 ms | 64 ms (exit stubs 25 ms) |
 
-- [ ] [open] **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
+- [ ] [Claude] (round 4) **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
   - Option A: store snapshots as deltas against the previous snapshot, so a rewrite only touches the changed entries.
   - Option B: fold and CSE while recording (LuaJIT's FOLD/CSE as the IR is emitted), which needs fewer later passes.
   - Either is a multi-day change. Require identical IR on n-body and fannkuch, plus the full suite.
 - [x] I64 ops with a constant first operand compile (see the top of this list).
 - [x] Trace selection is deterministic: binary-trees and spectral-norm each gave one dump in 12 of 12 runs (addresses normalised, hex and decimal), with the machine under load.
-- [ ] [Claude] Fix the tracing JIT's bad cases from the 2026-12-06 run (`LUAU_TRACE=1`, 203 of 233 rows before the PC was switched off): 137 faster than C++, 60 slower. Worst, against C++: `murmur128_int64` 22.9x, `xxh64_int64` 10.3x, `stinky-richards` 7.5x, `vector: create` 7.4x, voxelgen 7.3x, `SqrtSum: ^0.5` 6.9x, pcmmix 6.8x, `sha512_bit32` 5.7x, ack 4.9x, `TableMarshal: {...}` / `{n=select,...}` 3.7-3.8x, `charonvg-rgba` 2.9x, `sha512_int64` 2.4x, also zef 1.43, `GC: Boehm tree` 1.20, vibechess 1.13. Causes, by profile:
+- [ ] [Claude] (round 4) Fix the tracing JIT's bad cases from the 2026-12-06 run (`LUAU_TRACE=1`, 203 of 233 rows before the PC was switched off): 137 faster than C++, 60 slower. Worst, against C++: `murmur128_int64` 22.9x, `xxh64_int64` 10.3x, `stinky-richards` 7.5x, `vector: create` 7.4x, voxelgen 7.3x, `SqrtSum: ^0.5` 6.9x, pcmmix 6.8x, `sha512_bit32` 5.7x, ack 4.9x, `TableMarshal: {...}` / `{n=select,...}` 3.7-3.8x, `charonvg-rgba` 2.9x, `sha512_int64` 2.4x, also zef 1.43, `GC: Boehm tree` 1.20, vibechess 1.13. Causes, by profile:
   - [x] bit32 / integer / buffer builtins and `vector.create` were recorded as generic C calls (~10 ns each) that the method JIT compiles inline: a recording that meets one now aborts and the loop stays with the method JIT (`LUAU_TRACE_KEEPBUILTINS=1` for the old way, covered by a jitdiff pass in the suite). Traced, old -> new ms: murmur128_int64 21.9 -> 0.63, xxh64_int64 21.4 -> 0.83, sha512_bit32 24.8 -> 4.0, sha512_int64 7.4 -> 1.4, pollard_rho_bit32 207 -> 37, pcmmix 3.7 -> 0.61, `vector: create` 21.7 -> 2.9, qoi 114 -> 51; the other benchmarks using those libraries within 2.6%. (`vector.dot`/`magnitude` stay traced: n-body-vector needs its trace.) Better still: compile these builtins inside traces.
   - [ ] ack (4.9x): a recursive function trace exits on almost every call; `handle_exit` / `by_tag_mut` / `func_hook` take ~75%.
-  - [ ] `TableMarshal: {...}` / `{n=select,...}` (3.7x): the table is filled slot by slot with rehashes instead of being sized once.
+  - [ ] [sol] `TableMarshal: {...}` / `{n=select,...}` (3.7x): the table is filled slot by slot with rehashes instead of being sized once.
   - [ ] voxelgen (7.3x), stinky-richards (7.5x), `SqrtSum: ^0.5` (6.9x), charonvg-rgba, zef, vibechess: not profiled yet.
-- [ ] [open] Exit stubs still generated per exit: sunk-table exits (`materialize`), the interrupt exit and deferred conversions.
-- [ ] [open] Keep `int64` loop variables in registers across iterations (README roadmap).
+- [ ] [Claude] (round 4) Exit stubs still generated per exit, and exit-stub emission time (~25 ms on many.lua: chain restore tables between snapshots): sunk-table exits (`materialize`), the interrupt exit and deferred conversions.
+- [x] Keep `int64` loop variables in registers across iterations: done in the method JIT (round 3, register carrying).
 - [x] Tracing JIT on by default? **No, not yet** (2026-12-06 run, above): it stays opt-in until the bad cases are fixed and a full run shows no regressions against the method JIT.
 
 ## 3. Everyday operations against LuaJIT (ns per operation)
@@ -112,33 +126,33 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 
 ## 4. C++ Luau's benchmark suite (method JIT, the default)
 
-luaurs wins 158 of 222. Remaining gaps from the README: `life`, `pcmmix` (~8%), `air` (~7%), `table.find` loops over numbers, `n-body-vector`, and `%s` interpolation (5–8%).
+luaurs wins 164 of 217 (2026-12-06, clean run). The gaps are round-4 tasks below.
 
-- [ ] [open] Re-run the 222-benchmark comparison (`tools/benchrep.sh` with `LUAU_REF` set), refresh this list, then close the gaps.
+- [x] Re-run the benchmark comparison and refresh the README (round 3).
 
 ## 5. Garbage collection and memory
 
 - [x] `sol/gc-first-run`: merged (mark fast path for array-only tables).
-- [ ] [open] binary-trees' first iteration still lags steady state. Sol measured page batching, cheaper free-page bookkeeping and exact-size Windows pages: no repeatable gain. What's left is likely page faults on fresh memory; `collectgarbage("count")` and the pacing defaults must not change.
+- [ ] [sol] binary-trees' first iteration still lags steady state (round 4: one last bounded attempt, else close with the measurements). Sol measured page batching, cheaper free-page bookkeeping and exact-size Windows pages: no repeatable gain. What's left is likely page faults on fresh memory; `collectgarbage("count")` and the pacing defaults must not change.
 
 ## 6. Correctness, testing and tooling
 
 - [x] Tooling in the repo (`tools/`), stress modes in the suite, opcode coverage (see the top of this list).
-- [ ] [open] More deoptimization and fallback tests (type changes, metamethods).
-- [ ] [open] CI: run `tools/big_nobench.sh` on a Windows runner (it needs C++ Luau built there for `LUAU_REF`).
-- [ ] [open] `--coverage` doesn't yet track modules loaded with `require` (C++ does, through its require hooks).
+- [x] More deoptimization and fallback tests (`jit_deopt2.lua`, round 3).
+- [x] CI runs `tools/big_nobench.sh` on a Windows runner (round 3; without C++ Luau there, so the fuzzer is skipped).
+- [x] `--coverage` tracks modules loaded with `require` (round 3).
 
 ## 7. Platforms and features
 
-- [ ] [open] **JITs beyond Windows x64**: Linux and macOS x64 first (the JIT already uses the SysV ABI internally), then arm64.
-- [ ] [open] Luau's type checker, linter and autocomplete (not ported).
-- [ ] [open] JIT profiling tools in-tree (`LUAU_TRACE_TIME`, `LUAU_TRACE_ADDR` and the sampler, as a supported tool).
-- [ ] [open] Publish the crates on crates.io (the package repo is `Downloads/luaurs`).
+- [ ] [Claude] **JITs on Linux x64** (round 4, tested under WSL). macOS x64 and arm64 afterwards: no hardware here to test them, see [you] below.
+- [ ] [you] Luau's type checker, linter and autocomplete (not ported). This is Luau's `Analysis` library, larger than everything ported so far together: a separate project, not part of round 4 unless you decide otherwise.
+- [x] JIT profiling tools in-tree: `tools/winprof.py`, `LUAU_TRACE_TIME` / `LUAU_TRACE_ADDR`, documented in `tools/README.md` (round 3).
+- [ ] [you] Publish the crates on crates.io (the package repo is `Downloads/luaurs`): needs your crates.io account.
 
 ## 8. Housekeeping
 
 - [x] Deleted merged branches on GitHub: `sol/trace-exit-restore`, `sol/trace-record-speed`, `sol/string-sub`, `sol/tostring-concat`, and this round's `sol/spectral-loop`, `sol/side-trace-entry`, `sol/gc-first-run`, `sol/deterministic-traces`, `sol/tools-in-repo`, `sol/todo-handoff`.
-- [ ] [open] Retire `trace-hybrid`, or keep pushing `main` to it: it was identical to `main` and got this round's `main` too.
+- [ ] [you] Retire `trace-hybrid` (Claude deletes it if you say so), or keep pushing `main` to it.
 
 ## Rules for any change
 
