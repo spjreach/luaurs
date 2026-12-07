@@ -23,15 +23,20 @@ pub unsafe fn classes_enabled() -> bool {
     CLASSES_RUNTIME.get()
 }
 
+#[inline]
 pub unsafe fn luaV_tonumber(obj: *const TValue, n: *mut TValue) -> *const TValue {
-    if ttisnumber(obj) {
-        return obj;
+    match (*obj).tt {
+        LUA_TNUMBER => obj,
+        LUA_TSTRING => parse_number(obj, n),
+        _ => std::ptr::null(),
     }
-    if ttisstring(obj) {
-        if let Some(num) = luaO_str2d(sbytes(tsvalue(obj))) {
-            setnvalue(n, num);
-            return n;
-        }
+}
+
+#[inline(never)]
+unsafe fn parse_number(obj: *const TValue, n: *mut TValue) -> *const TValue {
+    if let Some(num) = luaO_str2d(sbytes(tsvalue(obj))) {
+        setnvalue(n, num);
+        return n;
     }
     std::ptr::null()
 }

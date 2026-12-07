@@ -38,7 +38,7 @@ Claude:
 - [x] Rerun after carrying (2026-12-06, binary of `33a40fa`): method JIT 163 faster / 44 slower / 26 even over 233 rows, geomean 0.79 (the old parser in `benchrep.sh` also turned some timing samples into extra rows; sol's `5dfd866` fixed that). The rows that looked worse (`string.gsub` short string 1.14, `table.find` 1.21, mandel 1.15) are code layout of that one binary: interleaved A/B of the pre-carrying build against `main` at `5dfd866`, 8 pairs: gsub 0.998, table.find 1.000, numbers 1.004, mandel 0.990, scimark 0.945, matrixmult 0.815.
 - [ ] [Claude] Clean rerun on `main` with the fixed `benchrep.sh` when the machine is quiet, then refresh the README count.
 - [ ] [open] Carry registers across `while`/`repeat` loops too (JUMPBACK back edges): `life` (1.12x C++) is all while loops. `record_carry` only runs at FORNLOOP.
-- [ ] [sol] metamethod-call: metatable arithmetic 1.12-1.15x C++: profile shows the cost spread over the metamethod call path (`callTMres` 35%, `native_enter`/`native_return` 16%).
+- [x] [sol] metamethod-call: keep numeric tag checks inline and send string operands to a separate conversion function. Unsupported tags reach the existing metamethod lookup without calling the converter.
 - [x] [sol] table-find: `table.find` over numbers 1.12x: an SSE2 pair scan reduces the numeric array scan cost on x86-64. Mixed types, nil terminators, and the remaining element types use scalar comparisons.
 - [ ] [open] Exit-stub emission is ~25 ms on many.lua, spread over 1.1M snapshot entries (no per-exit stubs left but the interrupt ones): chaining restore tables between snapshots is the way to cut it.
 
