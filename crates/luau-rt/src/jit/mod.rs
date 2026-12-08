@@ -955,6 +955,7 @@ struct LoopCell {
 /// the method JIT runs the loop better: the trace is dropped and the loop
 /// not traced again (voxelgen: exits inside inlined calls, 4x slower than
 /// the method JIT). A trace that runs long between such exits (ppm) stays.
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 #[cold]
 #[inline(never)]
 unsafe fn slow_resume(L: *mut lua_State, npc: *const crate::lobject::Instruction, depth: isize, cell: &mut LoopCell, p: *mut Proto, header: u32) -> usize {
