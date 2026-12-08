@@ -56,7 +56,7 @@ Claude:
   - Known, not fixed: the unwind data covering the code region describes the method JIT's entry stub, not trace frames (traces have their own frame), so an error that *unwinds* (not longjmps) through a trace helper would get a wrong stack walk. Errors inside traces in coroutines (`lua_resume`'s protector unwinds) were tested on Windows and match C++; and the longjmp path skips MXCSR/x87 control restore (as C++'s `LUAI_THROW` with longjmp does).
 - [ ] [Claude] Carries that survive join points in the method JIT (`life` 1.09x, `while` loops with `and`/`or`).
 - [ ] [Claude] Exit stubs and the optimizer's structural change (section 2).
-- [ ] [Claude] Linux x64 JITs (section 7).
+- [x] [Claude] Linux x64 JITs (section 7): both JITs, tested under WSL (Arch, glibc).
 - [ ] [Claude] Then a full traced benchmark run: tracing on by default only if nothing is slower than the method JIT.
 
 sol (prompt: `prompt-for-sol-4.md`):
@@ -154,7 +154,8 @@ luaurs wins 164 of 217 (2026-12-06, clean run). The gaps are round-4 tasks below
 
 ## 7. Platforms and features
 
-- [ ] [Claude] **JITs on Linux x64** (round 4, tested under WSL). macOS x64 and arm64 afterwards: no hardware here to test them, see [you] below.
+- [x] [Claude] **JITs on Linux x64** (2026-12-08): the generated code already used the SysV convention everywhere; what changed is the code memory (`mmap`) and its unwind data (a DWARF CIE/FDE given to `__register_frame`, the libgcc form; LLVM libunwind gets the FDE), the fast error path (`luau_rt_try`/`luau_rt_longjmp` in ELF assembly) and the `cfg` gates. `tools/big_nobench.sh` runs its trace matrix without PowerShell. Linux suite: matrix 696/696, sweeps 59x5, jitdiff all modes, cargo test (fuzz skipped: no C++ Luau build there). Speeds close to Windows (mandel: interpreter 56 ms, method JIT 37, traced 1.9). Reviewed by Codex (read-only).
+- [ ] [you] macOS x64 and arm64: no hardware here to test them.
 - [ ] [you] Luau's type checker, linter and autocomplete (not ported). This is Luau's `Analysis` library, larger than everything ported so far together: a separate project, not part of round 4 unless you decide otherwise.
 - [x] JIT profiling tools in-tree: `tools/winprof.py`, `LUAU_TRACE_TIME` / `LUAU_TRACE_ADDR`, documented in `tools/README.md` (round 3).
 - [ ] [you] Publish the crates on crates.io (the package repo is `Downloads/luaurs`): needs your crates.io account.

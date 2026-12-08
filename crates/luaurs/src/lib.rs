@@ -447,7 +447,7 @@ impl<'a> Chunk<'a> {
             lua_pop(L, 1);
             return Err(Error::new(msg));
         }
-        #[cfg(all(target_arch = "x86_64", windows))]
+        #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
         if self.lua.inner.opts.codegen && luau_rt::codegen::supported() {
             luau_rt::codegen::compile(L, -1);
         }

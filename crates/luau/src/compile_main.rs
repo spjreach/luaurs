@@ -223,7 +223,7 @@ fn compile_parsed_file(
     true
 }
 
-#[cfg(not(all(target_arch = "x86_64", windows)))]
+#[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
 fn codegen_size(_name: &str, _bytecode: &[u8]) -> usize {
     // (no native code generator on this platform)
     0
@@ -231,7 +231,7 @@ fn codegen_size(_name: &str, _bytecode: &[u8]) -> usize {
 
 /// Loads the module and runs the port's JIT over it; returns the size of the
 /// generated native code.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 fn codegen_size(name: &str, bytecode: &[u8]) -> usize {
     use luau_rt::linit::luaL_newstate;
     use luau_rt::lstate::lua_close;

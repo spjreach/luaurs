@@ -50,7 +50,7 @@ pub static mut GLOBAL_OPTIONS: GlobalOptions = GlobalOptions { optimization_leve
 /// `--codegen` is on (like the reference CLI's `Luau::CodeGen::compile`).
 pub unsafe fn maybe_codegen(L: *mut lua_State) {
     if GLOBAL_OPTIONS.codegen || luau_common::fflags::CODEGEN.get() {
-        #[cfg(all(target_arch = "x86_64", windows))]
+        #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
         {
             let (ok, skipped) = luau_rt::codegen::compile_lazy(L, -1);
             if luau_common::fflags::CODEGEN_STATS.get() {
@@ -454,9 +454,9 @@ fn repl_main(argv: Vec<String>) -> i32 {
     let program_args: Vec<String> = argv[program_args_at.min(argv.len())..].to_vec();
 
     // native code is the default wherever the JIT works
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     let jit_ok = luau_rt::codegen::supported();
-    #[cfg(not(all(target_arch = "x86_64", windows)))]
+    #[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
     let jit_ok = false;
     if force_codegen && !jit_ok {
         eprintln!("Cannot enable --codegen, native code generation is not supported in current configuration");

@@ -216,7 +216,57 @@ std::arch::global_asm!(
     "jmp qword ptr [rcx+72]",
 );
 
-#[cfg(all(target_arch = "x86_64", windows))]
+// The same on Linux (SysV: rbx, rbp, r12-r15 are callee-saved, no xmm
+// registers; `f` gets `ud` in rdi)
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl luau_rt_try",
+    ".type luau_rt_try, @function",
+    ".p2align 4",
+    "luau_rt_try:",
+    ".cfi_startproc",
+    "mov [rdi], rbx",
+    "mov [rdi+8], rbp",
+    "mov [rdi+32], r12",
+    "mov [rdi+40], r13",
+    "mov [rdi+48], r14",
+    "mov [rdi+56], r15",
+    "lea rax, [rsp+8]",
+    "mov [rdi+64], rax",
+    "mov rax, [rsp]",
+    "mov [rdi+72], rax",
+    "push rbx",
+    ".cfi_adjust_cfa_offset 8",
+    ".cfi_offset rbx, -16",
+    "mov rbx, rdi",
+    "mov rdi, rdx",
+    "call rsi",
+    "pop rbx",
+    ".cfi_adjust_cfa_offset -8",
+    ".cfi_restore rbx",
+    "xor eax, eax",
+    "ret",
+    ".cfi_endproc",
+    ".size luau_rt_try, .-luau_rt_try",
+    "",
+    ".globl luau_rt_longjmp",
+    ".type luau_rt_longjmp, @function",
+    ".p2align 4",
+    "luau_rt_longjmp:",
+    "mov rbx, [rdi]",
+    "mov rbp, [rdi+8]",
+    "mov r12, [rdi+32]",
+    "mov r13, [rdi+40]",
+    "mov r14, [rdi+48]",
+    "mov r15, [rdi+56]",
+    "mov rsp, [rdi+64]",
+    "mov eax, 1",
+    "jmp qword ptr [rdi+72]",
+    ".size luau_rt_longjmp, .-luau_rt_longjmp",
+);
+
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 extern "C" {
     /// Saves the callee-saved state into `buf` and calls the SysV function
     /// `f(ud)`; returns 0 when it returns, 1 after `luau_rt_longjmp(buf)`.
@@ -291,7 +341,7 @@ pub struct LuaJmpBuf {
 /// `luaD_rawrunprotected` with a longjmp target: entering costs a few ns
 /// more than the zero-cost `catch_unwind` protector, but an error is caught
 /// ~100x faster. Used where errors are expected (pcall, error handling).
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 #[inline]
 pub unsafe fn luaD_rawrunprotected_jmp<F: FnMut()>(L: *mut lua_State, mut f: F) -> i32 {
     struct Ctx<F> {
@@ -328,7 +378,7 @@ pub unsafe fn luaD_rawrunprotected_jmp<F: FnMut()>(L: *mut lua_State, mut f: F) 
 /// directly inside unwinds to it. Non-Lua panics (bugs) keep unwinding.
 #[inline]
 pub unsafe fn luaD_rawrunprotected<F: FnMut()>(L: *mut lua_State, f: F) -> i32 {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     let (g, prev, mut jb) = {
         // chain a marker so that luaD_throw knows to unwind to us
         let g = (*L).global;
@@ -336,14 +386,14 @@ pub unsafe fn luaD_rawrunprotected<F: FnMut()>(L: *mut lua_State, f: F) -> i32 {
         let jb: std::mem::MaybeUninit<LuaJmpBuf> = std::mem::MaybeUninit::uninit();
         (g, prev, jb)
     };
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         let jbp = jb.as_mut_ptr();
         std::ptr::addr_of_mut!((*jbp).jumpable).write(false);
         (*g).errorjmp = jbp;
     }
     let r = catch_unwind(AssertUnwindSafe(f));
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         (*g).errorjmp = prev;
     }
@@ -357,12 +407,12 @@ pub unsafe fn luaD_rawrunprotected<F: FnMut()>(L: *mut lua_State, f: F) -> i32 {
     }
 }
 
-#[cfg(not(all(target_arch = "x86_64", windows)))]
+#[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
 pub use luaD_rawrunprotected as luaD_rawrunprotected_jmp;
 
 #[cold]
 pub unsafe fn luaD_throw(L: *mut lua_State, errcode: i32) -> ! {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         let jb = (*(*L).global).errorjmp;
         if !jb.is_null() && (*jb).jumpable {

@@ -40,14 +40,14 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Default)]
 struct ProtoAnalysis {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     liveness: Option<Option<Vec<crate::codegen::live::Mask>>>,
     loop_ends: Option<state::HashMap<u32, u32>>,
 }
 
 static PROTO_ANALYSIS: OnceLock<Mutex<state::HashMap<usize, ProtoAnalysis>>> = OnceLock::new();
 
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn liveness_of(p: *mut Proto, pc: u32) -> Option<crate::codegen::live::Mask> {
     use luau_common::bytecode::{get_op_length, Opcode};
 
@@ -718,7 +718,7 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
 /// Register liveness of `p`'s bytecode (cached per function; None: not
 /// known). Registers captured by reference count as always live (other
 /// functions read them through their upvalues).
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 fn liveness(p: *mut Proto) -> Option<std::rc::Rc<Vec<crate::codegen::live::Mask>>> {
     use luau_common::bytecode::{get_op_length, Opcode as O};
     thread_local! {
@@ -759,7 +759,7 @@ fn liveness(p: *mut Proto) -> Option<std::rc::Rc<Vec<crate::codegen::live::Mask>
 /// slots dead where the snapshot resumes: nothing reads them before writing
 /// them again (the stack keeps their older value).
 fn prune_dead_stores(t: &mut trace::Trace) {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         if t.proto.is_null() || fflags::TRACE_NOPRUNE.get() {
             return;
@@ -1054,11 +1054,11 @@ pub unsafe fn should_stop(L: *mut lua_State, p: *mut Proto, pc: *const crate::lo
     stop
 }
 
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn native_entry(p: *mut Proto, pc: *const crate::lobject::Instruction) -> bool {
     crate::lvmexecute::native_addr(p, pc) != 0
 }
-#[cfg(not(all(target_arch = "x86_64", windows)))]
+#[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
 unsafe fn native_entry(_p: *mut Proto, _pc: *const crate::lobject::Instruction) -> bool {
     false
 }
@@ -1079,7 +1079,7 @@ impl Drop for StopGuard {
 
 /// Runs the current frame from `pc` in the single-step interpreter until
 /// it can continue natively. Returns what `native_loop_hook` returns.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn run_until_native(L: *mut lua_State, pc: *const crate::lobject::Instruction, depth: isize) -> usize {
     (*(*L).ci).savedpc = pc;
     let _g = StopGuard::set(L, depth);
@@ -1157,7 +1157,7 @@ impl Drop for StopAnyGuard {
 /// zero; the frame is on the stack. Returns 0 when the VM was left, 1 to
 /// interpret the frame on top at its savedpc, or the pc to continue at in
 /// this function.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub unsafe extern "sysv64-unwind" fn native_loop_hook(
     L: *mut lua_State,
     pc: *const crate::lobject::Instruction,
@@ -1380,7 +1380,7 @@ fn set_end_exit(tag: u16, k: u32, h: u32, pc: u32) {
 /// Called by native code at the entry of a function that may recurse when
 /// its cell's counter reaches zero (the frame is set up). Returns what
 /// `native_call` does, or FUNC_GO_ON.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const crate::lobject::Instruction, base: StkId, _k: *mut crate::lobject::TValue, cell: *mut FuncCell) -> usize {
     let cell = &mut *cell;
     let p = cell.proto as *mut Proto;
@@ -1452,7 +1452,7 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
 /// Runs the single-step interpreter (recording) from `pc` in `L->ci` until
 /// native code can take over, in whatever frame. Returns what
 /// `native_call` does.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn func_interp(L: *mut lua_State, pc: *const crate::lobject::Instruction, depth: isize) -> usize {
     (*(*L).ci).savedpc = pc;
     let _n = StopNativeGuard(STOP_NATIVE.replace(true));
@@ -1474,7 +1474,7 @@ impl Drop for StopNativeGuard {
 }
 
 /// Native code continues `L->ci` at its savedpc (or the interpreter does).
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn func_resume(L: *mut lua_State) -> usize {
     let ci = (*L).ci;
     let t = crate::lvmexecute::native_addr((*ci).p, (*ci).savedpc);
@@ -1482,7 +1482,7 @@ unsafe fn func_resume(L: *mut lua_State) -> usize {
 }
 
 /// After function trace of `p` returned `ex`: where things go on.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &mut FuncCell, depth: isize) -> usize {
     use crate::lvmexecute::{NATIVE_EXIT, NATIVE_INTERP, NATIVE_LEAVE};
     if ex == trace::EXIT_LEFT_VM {

@@ -396,7 +396,7 @@ average. Right now luaurs wins 164 of 217 benchmarks; the rest are the to-do lis
 | High | Close the remaining benchmark gaps: metatable arithmetic (table and proxy `__add` etc., 1.1–1.3×), `air` (about 14%), `life`, `pcmmix` (about 9%), `table.find` loops | In progress. Done so far: `murmur128_int64` (now 1.4× faster than C++), proxy `__index` (about 1.7× faster), loop values kept in registers (`matrixmult` 1.6×, `scimark` 1.15× faster), `table.find` over numbers with SSE2 |
 | High | Tracing JIT (LuaJIT-style, `LUAU_TRACE=1`): beat LuaJIT | Ahead of LuaJIT on all six shootout programs (see above); next is cheaper trace building (warm-up), then turning it on by default |
 | High | Keep integer (`int64`) loop variables in CPU registers across iterations | Planned (numbers and vectors already are) |
-| High | Expand JIT support beyond Windows x64 | Planned; Linux/macOS interpreter builds in progress |
+| High | Expand JIT support beyond x64 Windows and Linux | Linux x64 done (both JITs, tested under WSL); macOS x64/arm64 not started (no hardware to test on) |
 | High | More JIT/interpreter differential tests | Done: every opcode a script can produce is covered (the rest need host userdata types, a debugger or native code); a random-program fuzzer against C++ Luau runs in the suite |
 | High | Improve JIT deoptimization and fallback coverage | Ongoing (type-change and metamethod bail tests added) |
 | Medium | Type checker integration | Planned |
@@ -406,7 +406,7 @@ average. Right now luaurs wins 164 of 217 benchmarks; the rest are the to-do lis
 
 ## Current limits
 
-- The JIT only runs on **x64 Windows** for now. Elsewhere your code runs in the interpreter.
+- The JITs run on **x64 Windows and x64 Linux** (tested with glibc). Elsewhere (macOS, arm64) your code runs in the interpreter.
 - Luau's type checker, linter and autocomplete aren't ported. Type annotations still parse and
   compile fine, they just aren't checked.
 - Of the syntax errors in a file, you get the first one, the same one the C++ parser reports.

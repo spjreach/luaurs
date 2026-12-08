@@ -2076,7 +2076,7 @@ pub static ENTER_STUB: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 /// function must have native code).
 #[inline(never)]
 unsafe extern "sysv64-unwind" fn native_enter(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         let p = (*(*L).ci).p;
         let np = (*p).execdata as *const crate::codegen::x64::NativeProto;
@@ -2095,7 +2095,7 @@ pub(crate) fn handlers_table() -> usize {
 }
 
 /// Native code address of `pc` in `p` (0 when `p` has no native code).
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 #[inline(always)]
 pub(crate) unsafe fn native_addr(p: *mut Proto, pc: *const Instruction) -> usize {
     let np = (*p).execdata as *const crate::codegen::x64::NativeProto;
@@ -2115,7 +2115,7 @@ pub const NATIVE_CONT: usize = 3; // [`native_call_c`]: continue with the next i
 /// CALL / CALL_FB from native code: performs the call like the interpreter's
 /// fast path, without leaving the native frame. Lua callees with native code
 /// continue at their entry; C functions run to completion here.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub(crate) unsafe extern "sysv64-unwind" fn native_call(L: *mut lua_State, pc: *const Instruction, base: StkId, _k: *mut TValue) -> usize {
     let insn = *pc;
     if (*(*L).global).cb.interrupt.is_some() {
@@ -2171,7 +2171,7 @@ pub(crate) unsafe extern "sysv64-unwind" fn native_call(L: *mut lua_State, pc: *
 
 /// Runs C closure `ccl` in R(A) for a CALL / CALL_FB at `pc` from native
 /// code; false when it yielded.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 unsafe fn call_c(L: *mut lua_State, pc: *const Instruction, ccl: *mut Closure, ra: StkId, npc: *const Instruction, isfb: bool, argtop: StkId, nresults: i32) -> bool {
@@ -2221,7 +2221,7 @@ unsafe fn call_c(L: *mut lua_State, pc: *const Instruction, ccl: *mut Closure, r
 /// CALL / CALL_FB of a C function from native code, which has checked that
 /// no interrupt is set, R(A) is a C closure and a CallInfo is free. Returns
 /// NATIVE_CONT to go on with the next instruction in the same frame.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub(crate) unsafe extern "sysv64-unwind" fn native_call_c(L: *mut lua_State, pc: *const Instruction, base: StkId, _k: *mut TValue) -> usize {
     let insn = *pc;
     let ra = base.add(ia(insn) as usize);
@@ -2236,7 +2236,7 @@ pub(crate) unsafe extern "sysv64-unwind" fn native_call_c(L: *mut lua_State, pc:
 /// results (0..=2), as `native_call_c` with the shape known at compile time:
 /// `ra` = the callee's slot, `argtop` = one past the last argument, `npc` =
 /// the next instruction.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub(crate) unsafe extern "sysv64-unwind" fn native_call_c_fixed<const NR: i32>(L: *mut lua_State, ra: StkId, argtop: StkId, npc: *const Instruction) -> usize {
     let ccl = clvalue(ra);
     (*(*L).ci).savedpc = npc;
@@ -2278,7 +2278,7 @@ pub(crate) unsafe extern "sysv64-unwind" fn native_call_c_fixed<const NR: i32>(L
 
 /// RETURN from native code: pops the frame like the interpreter's fast path
 /// and continues the caller natively when it has native code.
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub(crate) unsafe extern "sysv64-unwind" fn native_return(L: *mut lua_State, pc: *const Instruction, base: StkId, _k: *mut TValue) -> usize {
     if (*(*L).global).cb.interrupt.is_some() {
         return NATIVE_EXIT;
@@ -2328,11 +2328,11 @@ unsafe extern "sysv64-unwind" fn dispatch_frame(L: *mut lua_State, pc: *const In
 /// native code.
 #[inline(always)]
 unsafe fn lazy_native(p: *mut Proto) -> bool {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         (*p).exectarget & crate::codegen::LAZY_BIT != 0 && crate::codegen::lazy_compile(p)
     }
-    #[cfg(not(all(target_arch = "x86_64", windows)))]
+    #[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
     {
         let _ = p;
         false

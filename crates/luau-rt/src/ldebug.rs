@@ -427,7 +427,7 @@ unsafe fn getnextline(p: *mut Proto, line: i32) -> i32 {
 pub unsafe fn luaG_breakpoint(L: *mut lua_State, p: *mut Proto, line: i32, enable: bool) {
     // native code doesn't support breakpoints: the function goes back to the
     // interpreter (like the C++ CodeGen `onDisable` callback)
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     if enable {
         crate::codegen::disable(p);
     }

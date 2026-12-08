@@ -6,14 +6,30 @@ if [[ -z ${LUAU_REF:-} && ${CI:-} != true ]]; then
     echo "Set LUAU_REF to the C++ Luau executable" >&2
     exit 2
 fi
-case $(uname -s) in
-    MINGW*|MSYS*|CYGWIN*) ;;
-    *) echo "The trace matrix requires Windows PowerShell." >&2; exit 2 ;;
-esac
 temp=$(mktemp -d)
 trap 'rm -f -- "$temp/stdout" "$temp/stdout.err" "$temp/result" "$temp/fuzz"; rmdir -- "$temp"' EXIT
-runner=$(cygpath -aw tools/safe_run.ps1)
-out=$(cygpath -aw "$temp/stdout")
+# safe_run SCRIPT FLAGS: runs luau on SCRIPT (stdout and stderr to
+# $temp/stdout and $temp/stdout.err) with a time and memory cap; prints
+# "exit N" (or KILLED). Windows: tools/safe_run.ps1; elsewhere: timeout and
+# ulimit.
+case $(uname -s) in
+    MINGW*|MSYS*|CYGWIN*)
+        runner=$(cygpath -aw tools/safe_run.ps1)
+        out=$(cygpath -aw "$temp/stdout")
+        safe_run() {
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$runner" -Script "$1" -Out "$out" -Flags "$2"
+        }
+        ;;
+    *)
+        safe_run() {
+            local rc=0
+            # (the flags are split into words on purpose)
+            # shellcheck disable=SC2086
+            (ulimit -v $((4 << 20)) || exit 125; exec timeout -k 5 30 nice -n 19 ./target/release/luau $2 "$1") > "$temp/stdout" 2> "$temp/stdout.err" || rc=$?
+            if [[ $rc = 124 || $rc = 137 ]]; then echo "KILLED"; else echo "exit $rc"; fi
+        }
+        ;;
+esac
 failed=0
 count=0
 cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache"
@@ -22,8 +38,7 @@ for case in $cases; do
     for regs in 99 1; do
         for hot in 56 2 1; do
             count=$((count + 1))
-            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_REGS=$regs LUAU_TRACE_HOTLOOP=$hot \
-                powershell -NoProfile -ExecutionPolicy Bypass -File "$runner" -Script "$script" -Out "$out") ||
+            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_REGS=$regs LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "") ||
                 [[ $result != "exit 0" && $result != "exit 1" ]] ||
                 ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
                 echo "$case BAD regs=$regs hotloop=$hot ($result)" >&2
@@ -44,8 +59,7 @@ for case in $cases; do
             [[ $mode = interp ]] && flags=--no-codegen
             [[ $mode = shorttrip ]] && shorttrip=0
             [[ $mode = gcexit ]] && gcexit=1
-            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_SHORTTRIP=$shorttrip LUAU_TRACE_GCEXIT=$gcexit LUAU_TRACE_HOTLOOP=$hot \
-                powershell -NoProfile -ExecutionPolicy Bypass -File "$runner" -Script "$script" -Out "$out" -Flags "$flags") ||
+            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_SHORTTRIP=$shorttrip LUAU_TRACE_GCEXIT=$gcexit LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "$flags") ||
                 [[ $result != "exit 0" && $result != "exit 1" ]] ||
                 ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
                 echo "$case BAD $mode hotloop=$hot ($result)" >&2

@@ -97,7 +97,7 @@ pub unsafe fn luaF_closeupval(L: *mut lua_State, uv: *mut UpVal, dead: bool) {
 }
 
 pub unsafe fn luaF_freeproto(L: *mut lua_State, f: *mut Proto) {
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     crate::codegen::free_execdata(f);
     crate::jit::forget_proto(f);
     let m = (*f).hdr.memcat;

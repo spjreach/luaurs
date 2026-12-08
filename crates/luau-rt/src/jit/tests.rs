@@ -32,7 +32,7 @@ fn sum_loop() -> Trace {
     t
 }
 
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 #[test]
 fn hand_built_loop_compiles() {
     let t = sum_loop();

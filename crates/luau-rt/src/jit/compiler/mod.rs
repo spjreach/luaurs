@@ -1,6 +1,6 @@
 //! Trace -> native code.
 
-#[cfg(all(target_arch = "x86_64", windows))]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub mod x64;
 
 use super::trace::Trace;
@@ -53,7 +53,7 @@ pub struct CompiledExits {
 /// no prologue: they run in their root's frame.
 pub fn compile(t: &Trace, end: End) -> Result<(CompiledTrace, CompiledExits), String> {
     super::ir::validate(t)?;
-    #[cfg(all(target_arch = "x86_64", windows))]
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     {
         let code = unsafe { x64::compile(t, end)? };
         // (LUAU_TRACE_ASM=dir: the machine code, for a disassembler)
@@ -64,7 +64,7 @@ pub fn compile(t: &Trace, end: End) -> Result<(CompiledTrace, CompiledExits), St
         let entry = crate::codegen::mem::with_code(|m| unsafe { m.place(&code.bytes) }).ok_or("out of executable memory")?;
         Ok((CompiledTrace { entry, size: code.bytes.len(), reentry: entry + code.reentry, body_entry: code.body_entry.map_or(0, |o| entry + o), body_regs: code.body_regs.map_or(0, |o| entry + o), reserved: code.reserved, phi_homes: code.phi_homes }, CompiledExits { registers: code.exit_regs, values: code.exit_values }))
     }
-    #[cfg(not(all(target_arch = "x86_64", windows)))]
+    #[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
     {
         let _ = end;
         Err("no trace compiler for this platform".into())

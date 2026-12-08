@@ -3105,12 +3105,12 @@ impl Recorder {
     /// Which slots of the trace's frame are live at the loop header (None:
     /// unknown).
     fn live_at_header(&self) -> Option<Vec<bool>> {
-        #[cfg(all(target_arch = "x86_64", windows))]
+        #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
         unsafe {
             let m = super::liveness_of(self.proto, self.start_pc)?;
             Some((0..256).map(|r| crate::codegen::live::has(&m, r)).collect())
         }
-        #[cfg(not(all(target_arch = "x86_64", windows)))]
+        #[cfg(not(all(target_arch = "x86_64", any(windows, target_os = "linux"))))]
         None
     }
 

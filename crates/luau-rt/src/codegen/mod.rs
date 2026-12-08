@@ -5,7 +5,7 @@
 //! for hot instructions and the interpreter's own single-instruction steps
 //! for the rest. Enabled per chunk with [`compile`] (`luau --codegen`).
 
-#![cfg(all(target_arch = "x86_64", windows))]
+#![cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 
 pub mod asm;
 pub mod mem;
