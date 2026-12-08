@@ -184,6 +184,11 @@ fn d_of(i: u32) -> i32 {
 
 type R<T> = Result<T, AbortReason>;
 
+/// Abort detail of a recording that reached a builtin the method JIT
+/// inlines (bit32, integer, buffer, vector.create): the loop or function is
+/// left to the method JIT for good, not recorded again.
+pub const METHOD_JIT_BUILTIN: &str = "builtin the method JIT inlines";
+
 fn unsupported_type(what: &'static str) -> AbortReason {
     AbortReason::UnsupportedType(what)
 }
@@ -2137,7 +2142,7 @@ impl Recorder {
             // call (~10 ns each) while the method JIT compiles it inline: the
             // loop is left to the method JIT (murmur128_int64 ran 37x slower
             // traced)
-            return Err(unsupported_type("builtin the method JIT inlines"));
+            return Err(unsupported_type(METHOD_JIT_BUILTIN));
         }
         self.guard_safeenv(clr);
         let buf = Box::leak(vec![0u64; 8].into_boxed_slice()).as_mut_ptr() as usize;

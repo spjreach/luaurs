@@ -469,6 +469,11 @@ unsafe fn record_step_inner(L: *mut lua_State, p: *mut Proto, pc: u32, base: Stk
                 } else if !side {
                     if reason == trace::AbortReason::LeftLoop {
                         s.hot.left_loop(proto, header);
+                    } else if reason == trace::AbortReason::UnsupportedType(recorder::METHOD_JIT_BUILTIN) {
+                        // (recording it again would stop at the same call:
+                        // stinky-richards re-recorded such functions 16
+                        // times, with the hook on every call in between)
+                        s.hot.disable((proto as usize, header));
                     } else {
                         s.hot.penalize(proto, header);
                     }
@@ -1316,6 +1321,9 @@ pub struct FuncCell {
     entry: usize,
     gen: u64,
     proto: usize,
+    /// entries until the next look at a function that isn't calling
+    /// itself (doubles each time it still isn't)
+    backoff: u32,
     /// runs of the function trace, and exits from it that no side trace
     /// continues (too many of those: the trace is dropped)
     runs: u32,
@@ -1341,7 +1349,7 @@ static END_EXIT: std::cell::RefCell<Vec<(u32, u32, u32)>> = std::cell::RefCell::
 
 /// A new cell for native code of `p` (lives as long as the code).
 pub fn new_func_cell(p: *mut Proto) -> *mut FuncCell {
-    let c = Box::leak(Box::new(FuncCell { ctr: 1, skip: 0, entry: 0, gen: 0, proto: p as usize, runs: 0, fails: 0 })) as *mut FuncCell;
+    let c = Box::leak(Box::new(FuncCell { ctr: 1, skip: 0, entry: 0, gen: 0, proto: p as usize, backoff: 16, runs: 0, fails: 0 })) as *mut FuncCell;
     FUNC_CELLS.with(|m| m.borrow_mut().entry(p as usize).or_default().push(c as usize));
     c
 }
@@ -1406,9 +1414,14 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
     // recorded once the function calls itself often enough
     let ci = (*L).ci;
     if ci <= (*L).base_ci || (*ci.sub(1)).p != p {
-        cell.ctr = 16;
+        // (a function that can call itself but mostly isn't: looked at
+        // less and less often - stinky-richards called this hook 15
+        // million times, 10% of its time)
+        cell.ctr = cell.backoff;
+        cell.backoff = (cell.backoff * 2).min(4096);
         return FUNC_GO_ON;
     }
+    cell.backoff = 16;
     let start = state::with(|s| {
         if !s.enabled || s.traces.len() >= s.max_traces || s.hot.is_blacklisted(p, trace::FUNC_HEADER) {
             return Err(());
