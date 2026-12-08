@@ -338,6 +338,11 @@ impl<'f> Tr<'f> {
         if is(O::JumpIfLt) || is(O::JumpIfLe) || is(O::JumpIfNotLt) || is(O::JumpIfNotLe) || is(O::ForNPrep) {
             return Some(TNUM);
         }
+        // the table of an array read: loaded with its type checked and its
+        // pointer kept in a register (no store-reload and tag test)
+        if is(O::GetTable) && b == r && c != r && a != r && fb.is_none() && !dbg_off(1 << 31) {
+            return Some(TTAB);
+        }
         if (is(O::GetTable) && c == r && b != r) || (is(O::SetTable) && c == r && a != r && b != r) {
             // a GETTABLE that saw another key type uses the hash path
             return if is(O::GetTable) && fb.is_some() { None } else { Some(TNUM) };
@@ -403,13 +408,17 @@ impl<'f> Tr<'f> {
             return None;
         }
         let mut j = from;
+        let mut past_fastcall = false;
         for _ in 0..32 {
             if j >= self.n || self.jentry[j] {
                 return None;
             }
             let inf = super::live::info(self.code, self.n, j)?;
             if super::live::has(&inf.uses, r) {
-                return self.use_type(j, r);
+                // (a table hint only for the instruction right after: it
+                // takes a register, which costs more than the store-reload
+                // it saves once other code runs in between - scimark)
+                return self.use_type(j, r).filter(|&t| t != TTAB || (j == from && !past_fastcall));
             }
             if super::live::has(&inf.defs, r) {
                 return None;
@@ -420,6 +429,7 @@ impl<'f> Tr<'f> {
                 if super::live::has(&inf.defs1, r) {
                     return None;
                 }
+                past_fastcall = true;
                 j = inf.succ[1];
             } else if inf.succ[1] == usize::MAX && inf.succ[0] != usize::MAX && op != O::Call as u8 && op != O::CallFb as u8 {
                 j = inf.succ[0];
@@ -442,6 +452,16 @@ impl<'f> Tr<'f> {
         let s = self.slow(true);
         self.a.cmp32_mi(base, off + TT, t as i32);
         self.a.jcc(Cond::NE, s);
+        if t == TTAB {
+            // the TValue still goes to the stack (the GC and slow paths read
+            // it there); the pointer stays in a register
+            self.st.set_mem(ra, TTAB);
+            let g = self.st.attach_ptr(&mut self.a, ra);
+            copy_tv(&mut self.a, R::R13, reg(ra as i32), base, off);
+            self.a.mov_rr(g, R::R8);
+            self.learned.push((ra as u8, t));
+            return;
+        }
         match t {
             TNUM => {
                 let xd = self.st.def_num(&mut self.a, ra);
@@ -3692,7 +3712,7 @@ unsafe fn translate_pass(
                         let xd = tr.st.def_vec(&mut tr.a, ra);
                         tr.a.movaps(xd, xs);
                     }
-                    T_ANY if !tr.is_volatile[rb] && tr.spec(ra, i + 1).is_some() => {
+                    T_ANY if !tr.is_volatile[rb] && tr.spec(ra, i + 1).is_some_and(|t| t != TTAB) => {
                         // the copy is next used as a number/integer/vector:
                         // prove the source has that type and copy it typed
                         match tr.spec(ra, i + 1).unwrap() {

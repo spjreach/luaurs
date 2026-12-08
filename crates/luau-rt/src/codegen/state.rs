@@ -793,6 +793,16 @@ impl St {
 
     /// The 8-byte payload of `r` (table/buffer pointer, integer) in a
     /// register; the value must not be a lazily stored number or vector.
+    /// A register for the pointer of `r` (a GC object whose TValue the
+    /// caller writes to the stack): mapped, not loaded.
+    pub fn attach_ptr(&mut self, a: &mut Asm, r: usize) -> R {
+        debug_assert_eq!(self.g[r], 0);
+        let g = self.alloc_g(a);
+        self.g[r] = g;
+        self.gown[g as usize - 1] = r as i16;
+        GP[g as usize - 1]
+    }
+
     pub fn ptr_g(&mut self, a: &mut Asm, r: usize) -> R {
         if self.g[r] != 0 {
             return self.use_g(self.g[r]);
