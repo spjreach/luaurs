@@ -82,8 +82,15 @@ pub fn reorder(t: &mut Trace, order: &[usize]) -> Vec<u32> {
         }
     }
     // each snapshot covers what is defined before its first user (or
-    // everything it names)
+    // everything it names). An unguarded SLoad never exits: not a user. (A
+    // side trace's loads of the values its parent's exit left in registers
+    // name the entry snapshot and move to the front: counted, they emptied
+    // that snapshot, and an exit through it - a failed entry check - lost
+    // those values: sat.lua, http.lua)
     for (i, inst) in t.insts.iter().enumerate() {
+        if matches!(inst.op, Op::SLoad { guarded: false, .. }) {
+            continue;
+        }
         if let Some(s) = inst.snapshot() {
             let sn = &mut t.snapshots[s.0 as usize];
             sn.ref_limit = Ref(sn.ref_limit.0.min(i as u32));

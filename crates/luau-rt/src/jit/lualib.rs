@@ -48,6 +48,8 @@ pub unsafe fn luaopen_jit(L: *mut lua_State) -> i32 {
     set_fn(L, "off", jit_off);
     set_fn(L, "status", jit_status);
     set_fn(L, "flush", jit_flush);
-    lua_setglobal(L, "jit");
+    // (not `jit`: scripts take a global `jit` with `jit.status()` for LuaJIT
+    // - scimark then requires LuaJIT's `bit` library)
+    lua_setglobal(L, "luaurs_jit");
     0
 }

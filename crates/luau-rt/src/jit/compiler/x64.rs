@@ -597,8 +597,16 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
 
     let mut moved_in: Vec<(Home, Home)> = Vec::new();
     let mut inherited_moved = vec![false; n];
+    // inherited values that got no register: the parent's exit didn't store
+    // them (they were this trace's to store), so they go to their stack
+    // slots at the start. (Before, the slot kept its old value: two slots
+    // sharing one parent register, only the first got it - sat.lua.)
+    let mut stored_in: Vec<(u16, u8, u8, IrType)> = Vec::new();
     for &(i, kind, reg) in &inherit_rest {
         if home[i] == Home::None {
+            if let Op::SLoad { slot, .. } = t.insts[i].op {
+                stored_in.push((slot, kind, reg, t.insts[i].ty));
+            }
             inherited_moved[i] = true;
             continue;
         }
@@ -676,6 +684,18 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         a.sub_ri(R::Rsp, SPILL_BYTES);
     }
     let reentry = a.pos() as usize;
+    for &(slot, kind, reg, ty) in &stored_in {
+        let disp = slot as i32 * TV;
+        if kind == 1 {
+            a.movsd_store(R::R13, disp, X(reg));
+        } else {
+            a.store(R::R13, disp, gpr_of(reg).ok_or("inherited register")?);
+        }
+        let tag = ty.tag().ok_or("inherited value of a non-Lua type")?;
+        let extra = if ty == IrType::LightUserdata { LU_TAG_ITERATOR as u32 as u64 } else { 0 };
+        a.mov_ri64(R::Rax, ((tag as u32 as u64) << 32) | extra);
+        a.store(R::R13, disp + OFF_TAGWORD, R::Rax);
+    }
     // (before the entry checks: their exits store these values)
     if !moved_in.is_empty() {
         parallel_move(&mut a, &moved_in)?;

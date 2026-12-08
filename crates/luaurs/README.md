@@ -136,7 +136,7 @@ closures (also capturing locals by reference), table creation and fields, arrays
 into Lua like `pcall`, `table.sort` with a comparator or `string.gsub` with a function, and yields
 through them inside coroutines - arithmetic and comparison metamethods, and loops inside loops.
 `LUAU_TRACE_LOG=1` (or `=2` for reasons) prints what it compiled and why it gave up,
-`LUAU_TRACE_TIME=1` how long building traces took; `jit.status()` / `jit.flush()` / `jit.off()`
+`LUAU_TRACE_TIME=1` how long building traces took; `luaurs_jit.status()` / `luaurs_jit.flush()` / `luaurs_jit.off()`
 work from scripts.
 
 ## Using it from the command line

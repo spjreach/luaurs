@@ -70,6 +70,10 @@ pub struct Recorder {
     /// the result's trace slot, the pc the interpreter must be at next). Its
     /// type is the one the interpreter produced.
     pending: Option<(Option<Ref>, usize, u32, bool)>,
+    /// A FASTCALL whose CALL takes its arguments up to the stack top: the
+    /// top stays known (exits of its guards resume at the FASTCALL, and
+    /// its CALL reads up to L->top) until the pc after the CALL
+    clear_top_at: Option<u32>,
     /// the thread being recorded
     l: *mut lua_State,
     /// the stack top (trace slot) after a call returning a variable number
@@ -216,6 +220,7 @@ impl Recorder {
             protos: Vec::new(),
             side: None,
             pending: None,
+            clear_top_at: None,
             l: std::ptr::null_mut(),
             top: None,
             unrolled: 0,
@@ -478,6 +483,13 @@ impl Recorder {
                 if let Err(e) = self.builtin_as_call(None, c, nres, pc, base) {
                     return Step::Abort(e);
                 }
+            }
+        }
+        if let Some(n) = self.clear_top_at {
+            // (the builtin handled the call: its CALL is skipped)
+            if pc == n {
+                self.set_top(None);
+                self.clear_top_at = None;
             }
         }
         let undo = self.builtin_undo.take();
@@ -2008,7 +2020,14 @@ impl Recorder {
         let mut nargs = 0;
         if op == O::FastCall as u8 {
             // the CALL's own arguments, already in place
+            let top = self.top;
             nargs = self.call_args(ra, b_of(call))?;
+            if b_of(call) == 0 {
+                // (up to the top a call left: the guards' exits and a
+                // fallback CALL still need it; see `clear_top_at`)
+                self.set_top(top);
+                self.clear_top_at = Some(call_at as u32 + 1);
+            }
             if nargs > 3 {
                 return Err(unsupported_type("builtin with many arguments"));
             }
@@ -2299,6 +2318,7 @@ impl Recorder {
         }
         let top = self.top.ok_or(AbortReason::UnsupportedType("variable arguments without a known top"))?;
         self.set_top(None);
+        self.clear_top_at = None;
         top.checked_sub(self.b.off + a + 1).ok_or(AbortReason::Internal("stack top below the call".into()))
     }
 

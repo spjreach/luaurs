@@ -103,6 +103,10 @@ for hot in 56 2; do
         LUAU_TRACE_HOTLOOP=$hot TRACE=1 STRESS=1 SUITE=$suite bash tools/jitdiff.sh
     done
 done
+# every benchmark program run traced as with the method JIT: reported, not
+# gating (tracing is opt-in, and several traced failures depend on GC timing,
+# so they come and go; see tools/trace_known_failures.txt and TODO.md)
+bash tools/tracebench.sh || echo "tracebench: traced failures above (not gating; see TODO.md)"
 seeds="11 22 33 44 55 66"
 if [[ -z ${LUAU_REF:-} ]]; then
     echo "fuzz: skipped (no LUAU_REF)"
