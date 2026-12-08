@@ -307,6 +307,20 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     for &v in &sink_vals[back_snap.0 as usize] {
         touch(exit_need(v), END, &mut last, &mut used);
     }
+    // the entry checks (stack room, closure) exit through snapshot 0 after
+    // the entry loads: a side trace's inherited values it lists must all be
+    // in their homes then, none sharing a register (markdown: three slots
+    // written from one register, a crash after the exit)
+    if side {
+        let entry_at = t.insts.iter().position(|x| !matches!(x.op, Op::SLoad { .. })).unwrap_or(n.saturating_sub(1));
+        if let Some(s0) = t.snapshots.first() {
+            for e in &s0.entries {
+                if e.value.index() < entry_at {
+                    touch(exit_need(e.value), entry_at, &mut last, &mut used);
+                }
+            }
+        }
+    }
 
     // ---- allocation -----------------------------------------------------
     let mut home = vec![Home::None; n];

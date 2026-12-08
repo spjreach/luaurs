@@ -31,7 +31,7 @@ pub struct IrBuilder {
     /// inlined frames, outermost first (copied into snapshots)
     pub frames: Vec<SnapFrame>,
     /// see `Snapshot::top`
-    top: Option<u16>,
+    pub(crate) top: Option<u16>,
     /// inside a metamethod (called from C: its frame can't be recreated):
     /// every exit resumes at the arithmetic instruction that called it
     pub forced: Option<SnapId>,

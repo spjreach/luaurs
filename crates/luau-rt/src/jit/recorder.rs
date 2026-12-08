@@ -74,6 +74,9 @@ pub struct Recorder {
     /// top stays known (exits of its guards resume at the FASTCALL, and
     /// its CALL reads up to L->top) until the pc after the CALL
     clear_top_at: Option<u32>,
+    /// the stack top the last `call_args` consumed (a CALL with B = 0):
+    /// guards before that call's effect resume at the CALL, which needs it
+    args_top: Option<usize>,
     /// the thread being recorded
     l: *mut lua_State,
     /// the stack top (trace slot) after a call returning a variable number
@@ -221,6 +224,7 @@ impl Recorder {
             side: None,
             pending: None,
             clear_top_at: None,
+            args_top: None,
             l: std::ptr::null_mut(),
             top: None,
             unrolled: 0,
@@ -311,6 +315,14 @@ impl Recorder {
         // that call left it: checked, and kept by exits at the start)
         let keep = top.is_some_and(|t| t.1);
         r.set_top(if keep { Some(KEEP_TOP as usize) } else { top.map(|t| t.0) });
+        // snapshot 0 (taken in `new`, before the frames and top were known)
+        // is where the entry checks exit (stack room): it resumes at the
+        // start pc, which is in the innermost inlined frame (sat: resumed
+        // at pc 4 of the outer function instead of the inlined callee's)
+        if let Some(s0) = r.b.trace.snapshots.first_mut() {
+            s0.frames = frames.clone();
+            s0.top = r.b.top;
+        }
         // the values the parent's exit holds in registers are this trace's
         // to store (its exit stub doesn't): they start as this trace's
         // writes, taken from those registers (see `takeover`)
@@ -2233,7 +2245,7 @@ impl Recorder {
         // its upvalues are read from it at run time)
         let f = self.read(a, base)?;
         let k = self.b.kptr(p as usize, IrType::Ptr);
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         self.b.emit(Op::GuardProto { f, p: k, snap }, IrType::Nil);
         if !self.protos.contains(&(p as usize)) {
             self.protos.push(p as usize);
@@ -2313,13 +2325,31 @@ impl Recorder {
     /// Arguments of a CALL with B at frame slot a: fixed, or up to the top
     /// a call just left.
     fn call_args(&mut self, a: usize, bb: usize) -> R<usize> {
+        self.args_top = None;
         if bb != 0 {
             return Ok(bb - 1);
         }
         let top = self.top.ok_or(AbortReason::UnsupportedType("variable arguments without a known top"))?;
+        self.args_top = Some(top);
         self.set_top(None);
         self.clear_top_at = None;
         top.checked_sub(self.b.off + a + 1).ok_or(AbortReason::Internal("stack top below the call".into()))
+    }
+
+    /// The snapshot for a guard on the call `call_args` just read (its
+    /// function's identity): an exit resumes at the CALL, so with B = 0 it
+    /// carries the top the arguments end at (http: `char(floor(x))` resumed
+    /// with a stale top took 4 arguments).
+    fn call_snapshot(&mut self) -> SnapId {
+        match self.args_top {
+            Some(top) => {
+                self.b.set_top(Some(top));
+                let snap = self.b.snapshot();
+                self.b.set_top(None);
+                snap
+            }
+            None => self.b.snapshot(),
+        }
     }
 
     /// Arithmetic on a table with a metamethod (a Lua function), recorded
@@ -2607,14 +2637,14 @@ impl Recorder {
         if nargs > 3 || c > 2 {
             // (the builtin returns one value: anything else, the call)
             let f = self.read(a, base)?;
-            let snap = self.b.snapshot();
+            let snap = self.call_snapshot();
             self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
             let ret_pc = pc + if op_of(insn) == O::CallFb as u8 { 2 } else { 1 };
             return self.record_callback(a, nargs, c as i32 - 1, ret_pc, base);
         }
         let nres = c as i32 - 1;
         let f = self.read(a, base)?;
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
         let mut args = [Ref(0); 3];
         for k in 0..nargs {
@@ -2630,7 +2660,7 @@ impl Recorder {
         if bfid == luau_common::bytecode::BuiltinFunction::StringByte as u8 && nres == 1 && (nargs == 1 || nargs == 2) && self.b.trace.ty(args[0]) == IrType::String && (nargs == 1 || self.b.trace.ty(args[1]) == IrType::Number) && !fflags::TRACE_NOSTRBYTE.get() {
             // s:byte(i): one byte, inline (outside the string: exit at the
             // CALL)
-            let snap = self.b.snapshot();
+            let snap = self.call_snapshot();
             let i0 = if nargs == 2 {
                 let i = self.b.emit(Op::NumToI32 { a: args[1], snap }, IrType::I32);
                 let m1 = self.b.ki32(-1);
@@ -2657,7 +2687,7 @@ impl Recorder {
             return Ok(());
         }
         let buf = Box::leak(vec![0u64; 8].into_boxed_slice()).as_mut_ptr() as usize;
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         if bfid == luau_common::bytecode::BuiltinFunction::TableInsert as u8 {
             self.inserts = true;
         }
@@ -2684,7 +2714,7 @@ impl Recorder {
             return Err(unsupported_type("select without arguments"));
         }
         let f = self.read(a, base)?;
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
         let sel = base.add(a + 1);
         let x = self.read(a + 1, base)?;
@@ -2740,7 +2770,7 @@ impl Recorder {
             // call Lua)
             let nargs = self.call_args(a, bb)?;
             let f = self.read(a, base)?;
-            let snap = self.b.snapshot();
+            let snap = self.call_snapshot();
             self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
             let ret_pc = pc + if op_of(insn) == O::CallFb as u8 { 2 } else { 1 };
             return self.record_callback(a, nargs, c as i32 - 1, ret_pc, base);
@@ -2749,7 +2779,7 @@ impl Recorder {
             // a variable number of results (or many): the general call
             let nargs = self.call_args(a, bb)?;
             let f = self.read(a, base)?;
-            let snap = self.b.snapshot();
+            let snap = self.call_snapshot();
             self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
             let ret_pc = pc + if op_of(insn) == O::CallFb as u8 { 2 } else { 1 };
             return self.record_callback(a, nargs, c as i32 - 1, ret_pc, base);
@@ -2757,7 +2787,7 @@ impl Recorder {
         let nargs = self.call_args(a, bb)?;
         let nres = c - 1;
         let f = self.read(a, base)?;
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         self.b.emit(Op::GuardCFunc { f, fp, snap }, IrType::Nil);
         if nargs == 1 && nres == 1 && fp == crate::lbaselib::luaB_tostring as usize && (*base.add(a + 1)).tt == LUA_TNUMBER && !fflags::TRACE_NOTOSTR.get() {
             // tostring(number): formatted and interned directly (a number
@@ -2802,7 +2832,7 @@ impl Recorder {
             self.read(a + 1 + k, base)?;
         }
         let ret_pc = pc + if op_of(insn) == O::CallFb as u8 { 2 } else { 1 };
-        let snap = self.b.snapshot();
+        let snap = self.call_snapshot();
         let (savedpc, frames) = self.call_context(ret_pc);
         self.b.emit(Op::CCall { slot: (self.b.off + a) as u16, nargs: nargs as u8, nres: nres as u8, savedpc, frames, off: self.b.off as u16, snap }, IrType::Nil);
         // the call left everything from its function slot up undefined

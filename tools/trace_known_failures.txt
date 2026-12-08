@@ -1,9 +1,3 @@
 # Benchmark programs that run with the method JIT but fail with LUAU_TRACE=1
 # (tools/tracebench.sh): open tracing-JIT bugs, see TODO.md section 2.
-tests/vibemark67/http.lua       # invalid argument #4 to 'char' (invalid value) at http.lua:1308
-tests/vibemark67/markdown.lua   # intermittent crash (access violation)
-tests/vibemark67/sat.lua        # wrong values in solver_propagate (side trace 24 of tag 8 exit 22 with XMAXSIDE=9)
-tests/vibemark67/zef.lua        # wrong LinkedList output (GC-timing dependent; repro in TODO.md)
-tests/zefbench/basic.lua        # "expected command but got: 10" at basic.lua:1057; intermittent (also before round 4, 1 run in 3)
-tests/vibemark67/physics.lua    # intermittent (error from physics.lua:6146)
-tests/vibemark67/raytrace.lua   # intermittent
+# (none: all 76 run traced as with the method JIT, 2026-12-08)
