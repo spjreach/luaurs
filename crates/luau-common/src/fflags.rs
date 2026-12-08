@@ -414,6 +414,8 @@ registry! {
         Debug, "LUAU_TRACE_NOSHAREDEXIT", "Disable shared exit stubs";
     TRACE_KEEPBUILTINS: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Debug, "LUAU_TRACE_KEEPBUILTINS", "Trace loops that call bit32/integer/buffer/vector builtins (as calls) instead of leaving them to the method JIT";
+    TRACE_GCEXIT: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Debug, "LUAU_TRACE_GCEXIT", "Stress: traces that allocate take their GC exit at every back edge";
     TRACE_NOSIDE: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Debug, "LUAU_TRACE_NOSIDE", "Disable side tracing";
     TRACE_NOSTRBYTE: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),

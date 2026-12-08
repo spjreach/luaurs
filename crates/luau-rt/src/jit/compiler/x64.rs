@@ -2224,11 +2224,14 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             a.load(R::Rcx, R::R12, OFF_CI);
             a.cmp_rm(R::Rcx, R::R12, OFF_END_CI);
             a.jcc(Cond::E, fail);
-            a.lea(R::R8, R::R13, (pf.ra as i32 + 1 + pf.nargs as i32) * TV);
-            a.load(R::R9, R::R12, OFF_STACK_LAST);
-            a.sub_rr(R::R9, R::R8);
-            a.cmp_ri(R::R9, pf.stacksize as i32 * TV);
+            // (scratch registers until the checks pass: the failure stub
+            // stores the snapshot again from the allocatable ones)
+            a.lea(R::R10, R::R13, (pf.ra as i32 + 1 + pf.nargs as i32) * TV);
+            a.load(R::R11, R::R12, OFF_STACK_LAST);
+            a.sub_rr(R::R11, R::R10);
+            a.cmp_ri(R::R11, pf.stacksize as i32 * TV);
             a.jcc(Cond::LE, fail);
+            a.mov_rr(R::R8, R::R10);
             a.mov_ri64(R::R11, pf.ret as u64);
             a.store(R::Rcx, OFF_CI_SAVEDPC, R::R11);
             // (the callee's proto: this frame's)
@@ -2287,7 +2290,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         if allocates {
             a.load(R::Rcx, global, OFF_TOTALBYTES);
             a.cmp_rm(R::Rcx, global, OFF_GCTHRESHOLD);
-            a.jcc(Cond::AE, interrupt_stub);
+            if fflags::TRACE_GCEXIT.get() {
+                // (stress: the exit and its sunk-table rebuilding every time)
+                a.jmp(interrupt_stub);
+            } else {
+                a.jcc(Cond::AE, interrupt_stub);
+            }
         }
         a.cmp64_mi(global, OFF_INTERRUPT, 0);
         if moves.is_empty() {
@@ -3016,6 +3024,27 @@ fn store_value_tag(a: &mut Asm, home: &[Home], t: &Trace, v: Ref, base: R, disp:
 
 /// Exit code: builds the sunk tables snapshot `sn` (number `sid`) holds,
 /// stores each into its slots (the caller stores the other entries).
+/// Adds to `live` the registers storing `v` reads: its own, or, for a value
+/// computed only when stored (a deferred `I32ToNum` of a loop index, say),
+/// those of the values it is computed from. (Missing the latter let the
+/// call that builds a sunk table at an exit clobber a loop index held in a
+/// caller-saved register: the loop restarted from a garbage index.)
+fn live_for_store(home: &[Home], t: &Trace, v: Ref, live: &mut Vec<Home>, depth: u32) {
+    match home[v.index()] {
+        h @ (Home::G(_) | Home::F(_)) => {
+            if !live.contains(&h) {
+                live.push(h);
+            }
+        }
+        Home::None if depth < 4 && !matches!(t.inst(v).op, Op::Sunk) => {
+            for x in t.inst(v).operands() {
+                live_for_store(home, t, x, live, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn materialize(a: &mut Asm, home: &[Home], t: &Trace, sid: u32, sn: &Snapshot) -> Result<(), String> {
     let mut done: Vec<Ref> = Vec::new();
     for e in &sn.entries {
@@ -3028,18 +3057,14 @@ fn materialize(a: &mut Asm, home: &[Home], t: &Trace, sid: u32, sn: &Snapshot) -
         // registers the rest of the exit still needs survive the call
         let mut live: Vec<Home> = Vec::new();
         for v in sn.entries.iter().map(|e| e.value).chain(st.fields.iter().map(|f| f.1)).chain(st.meta).chain(sk.entry.map(|e| e.0)) {
-            let h = home[v.index()];
-            if matches!(h, Home::G(_) | Home::F(_)) && !live.contains(&h) {
-                live.push(h);
-            }
+            live_for_store(home, t, v, &mut live, 0);
         }
+        // (and what the other sunk tables of this exit are built from,
+        // their entry table and first-iteration flag included)
         for s2 in &t.sinks {
             if let Some(o) = s2.states.iter().find(|s| s.snap == sid) {
-                for v in o.fields.iter().map(|f| f.1).chain(o.meta) {
-                    let h = home[v.index()];
-                    if matches!(h, Home::G(_) | Home::F(_)) && !live.contains(&h) {
-                        live.push(h);
-                    }
+                for v in o.fields.iter().map(|f| f.1).chain(o.meta).chain(s2.entry.iter().flat_map(|e| [e.0, e.1])) {
+                    live_for_store(home, t, v, &mut live, 0);
                 }
             }
         }
