@@ -45,6 +45,12 @@ Claude:
 
 Claude:
 - [ ] [Claude] Tracing JIT bad cases (section 2): ack (recursive function traces), voxelgen, stinky-richards, `SqrtSum: ^0.5`, charonvg-rgba, zef, vibechess; then compile bit32 / integer builtins inside traces.
+  - [x] ack, voxelgen, `SqrtSum: ^0.5` (2026-12-07). Traced, interleaved A/B against `main`, 3 to 9 pairs: ack 0.20, voxelgen 0.13 (276 to 36 ms; method JIT ~37), `SqrtSum: ^0.5` 0.10, controlflow-recursive 0.53, qt 0.60, zef 0.73, qsort 0.74, luau_interp 0.82, raytrace 0.85, ppm 0.92, regex 0.93; geomean 0.915 over the 65 full programs. Four changes:
+    - a function trace that exits on 1 call in 8 (after 256 exits) is dropped and its function left to the method JIT (ack: the paths after the first guard end in recursive calls with variable results, no side trace follows them; test `trace_func_drop.lua`);
+    - the single-step interpreter's per-instruction JIT state (`TICK`, `STOP_*`) are `#[thread_local]` statics, not `thread_local!` (an OS TLS key and a guard call per access on this target): voxelgen 308 to 80 ms;
+    - a loop trace whose exits send frames to the single-step interpreter is dropped once those interpreter runs cost more cycles than the trace runs (both sampled 1 in 16 with `rdtsc`): voxelgen 80 to 36 ms. A rule on the exit count alone dropped ppm's useful traces (1.17x);
+    - `x^0.5` is recorded as `sqrtsd` and `x^3` as two multiplies, as the method JIT and C++ native code do (test `trace_pow_const.lua`: -0, infinities and NaN match C++).
+    - Left: tictactoe 1.025 (same traces and exit counts as `main`; method JIT even, so code layout of the hook), n-body within noise (0.95 to 1.05 between runs). An `on_backedge` short-trip check was tried and dropped (n-body-oop 1.10).
 - [ ] [Claude] Carries that survive join points in the method JIT (`life` 1.09x, `while` loops with `and`/`or`).
 - [ ] [Claude] Exit stubs and the optimizer's structural change (section 2).
 - [ ] [Claude] Linux x64 JITs (section 7).

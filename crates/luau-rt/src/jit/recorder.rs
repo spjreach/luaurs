@@ -875,8 +875,19 @@ impl Recorder {
         } else if o(O::AddK) || o(O::SubK) || o(O::MulK) || o(O::DivK) || o(O::ModK) || o(O::PowK) || o(O::IDivK) {
             let x = self.read_num(bb, base)?;
             let y = self.knum(c)?;
-            let v = if o(O::PowK) && matches!(self.b.trace.inst(y).op, Op::KNum(e) if e == 2.0) {
+            let e = match self.b.trace.inst(y).op {
+                Op::KNum(e) if o(O::PowK) => Some(e),
+                _ => None,
+            };
+            // as the method JIT (and C++ Luau's native code) does: x^2,
+            // x^0.5 and x^3 without a call to pow
+            let v = if e == Some(2.0) {
                 self.b.emit(Op::Mul(x, x), IrType::Number)
+            } else if e == Some(0.5) {
+                self.b.emit(Op::Math1(luau_common::bytecode::BuiltinFunction::MathSqrt as u8, x), IrType::Number)
+            } else if e == Some(3.0) {
+                let sq = self.b.emit(Op::Mul(x, x), IrType::Number);
+                self.b.emit(Op::Mul(sq, x), IrType::Number)
             } else {
                 self.arith(op, x, y)
             };

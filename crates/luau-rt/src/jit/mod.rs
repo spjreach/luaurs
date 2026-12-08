@@ -881,24 +881,31 @@ fn rec_proto(r: &recorder::Recorder) -> *mut Proto {
 /// once tracing is on).
 pub static TRACE_HOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-thread_local! {
-    /// back edges until the threaded interpreter looks at the tracing JIT
-    static TICK: Cell<u32> = const { Cell::new(16) };
-    /// the innermost single-step run stops as soon as the recording ends
-    /// (not only where native code can take over)
-    static STOP_ANY: Cell<bool> = const { Cell::new(false) };
-    /// CallInfo depth the innermost single-step run stops at (-1: none)
-    static STOP_DEPTH: Cell<isize> = const { Cell::new(-1) };
-    /// the thread (lua_State) that run belongs to: other threads it
-    /// resumes (coroutines) run on without stopping
-    static STOP_L: Cell<usize> = const { Cell::new(0) };
-    /// the single-step run stopped (instead of leaving the VM)
-    static STOPPED: Cell<bool> = const { Cell::new(false) };
-    /// the innermost single-step run stops at any frame, as soon as native
-    /// code can take over (and nothing is being recorded): runs started by
-    /// a function trace's hook, whose frames come and go
-    static STOP_NATIVE: Cell<bool> = const { Cell::new(false) };
-}
+// (native thread-locals: `thread_local!` costs an OS TLS lookup and a guard
+// call per access on this target, and the single-step interpreter reads
+// these before every instruction)
+/// back edges until the threaded interpreter looks at the tracing JIT
+#[thread_local]
+static TICK: Cell<u32> = Cell::new(16);
+/// the innermost single-step run stops as soon as the recording ends
+/// (not only where native code can take over)
+#[thread_local]
+static STOP_ANY: Cell<bool> = Cell::new(false);
+/// CallInfo depth the innermost single-step run stops at (-1: none)
+#[thread_local]
+static STOP_DEPTH: Cell<isize> = Cell::new(-1);
+/// the thread (lua_State) that run belongs to: other threads it
+/// resumes (coroutines) run on without stopping
+#[thread_local]
+static STOP_L: Cell<usize> = Cell::new(0);
+/// the single-step run stopped (instead of leaving the VM)
+#[thread_local]
+static STOPPED: Cell<bool> = Cell::new(false);
+/// the innermost single-step run stops at any frame, as soon as native
+/// code can take over (and nothing is being recorded): runs started by
+/// a function trace's hook, whose frames come and go
+#[thread_local]
+static STOP_NATIVE: Cell<bool> = Cell::new(false);
 
 /// Exits through one snapshot that take the full path before native code's
 /// cached entry handles them itself.
@@ -907,7 +914,7 @@ const FAST_AFTER: u8 = 40;
 /// A new hot counter for one compiled loop instruction (lives as long as
 /// the code).
 pub fn new_loop_counter() -> *mut u32 {
-    Box::leak(Box::new(LoopCell { ctr: 1, entries: 0, cycles: 0, entry: 0, exits: std::ptr::null(), seen: std::ptr::null_mut(), nexits: 0, tag: 0, need: 0, gen: 0 })) as *mut LoopCell as *mut u32
+    Box::leak(Box::new(LoopCell { ctr: 1, entries: 0, cycles: 0, entry: 0, exits: std::ptr::null(), seen: std::ptr::null_mut(), nexits: 0, tag: 0, need: 0, gen: 0, fails: 0, runs: 0, trace_cyc: 0, slow_cyc: 0 })) as *mut LoopCell as *mut u32
 }
 
 /// Per compiled loop instruction: the counter native code decrements
@@ -927,7 +934,58 @@ struct LoopCell {
     tag: u16,
     need: u32,
     gen: u64,
+    /// exits of the cached trace that sent the frame to the interpreter,
+    /// and the cycles spent in the trace and in those interpreter runs
+    /// (when the interpreter costs more: the trace is dropped)
+    fails: u32,
+    runs: u32,
+    trace_cyc: u64,
+    slow_cyc: u64,
 }
+
+/// An exit of the cached trace in `cell` (loop `header` of `p`) needs the
+/// single-step interpreter to get back to native code from `npc`: that
+/// costs far more than the iteration. Once the interpreter has taken more
+/// cycles than the trace saved time in (more than the trace ran at all),
+/// the method JIT runs the loop better: the trace is dropped and the loop
+/// not traced again (voxelgen: exits inside inlined calls, 4x slower than
+/// the method JIT). A trace that runs long between such exits (ppm) stays.
+#[cold]
+#[inline(never)]
+unsafe fn slow_resume(L: *mut lua_State, npc: *const crate::lobject::Instruction, depth: isize, cell: &mut LoopCell, p: *mut Proto, header: u32) -> usize {
+    // 1 slow exit in 16 is timed, as 1 trace run in 16 (rdtsc isn't free)
+    cell.fails = cell.fails.saturating_add(1);
+    let r = if cell.fails & 15 == 1 {
+        let t0 = cycles();
+        let r = run_until_native(L, npc, depth);
+        cell.slow_cyc = cell.slow_cyc.saturating_add(cycles().wrapping_sub(t0).saturating_mul(16));
+        r
+    } else {
+        run_until_native(L, npc, depth)
+    };
+    if cell.fails >= SLOW_EXIT_MIN && cell.slow_cyc > cell.trace_cyc && cell.entry != 0 && !is_recording() {
+        let key = (p as usize, header);
+        state::with(|s| {
+            if let Some(id) = s.traces.get(&key).map(|t| t.id) {
+                let reason = trace::AbortReason::Internal("exits to the interpreter too often".into());
+                debug::log(debug::Event::TraceAbort { id: id.0, pc: header, reason: &reason });
+                s.remove_root(key);
+                s.hot.disable(key);
+                s.note_abort((id, header, reason));
+            }
+        });
+        cell.entry = 0;
+    }
+    if cell.fails >= SLOW_EXIT_MIN {
+        cell.fails = 0;
+        cell.trace_cyc = 0;
+        cell.slow_cyc = 0;
+    }
+    r
+}
+
+/// Slow exits a loop trace may take before they count against it.
+const SLOW_EXIT_MIN: u32 = 256;
 
 /// Cycles a trace must run per entry, on average, to be entered from
 /// native code: entering (through the hook) costs a few hundred cycles, so
@@ -959,7 +1017,7 @@ fn cycles() -> u64 {
 /// instruction (recording, or a run that stops at native code).
 #[inline(always)]
 pub fn ss_hooks() -> bool {
-    RECORDING.get() || STOP_DEPTH.with(|d| d.get()) >= 0
+    RECORDING.get() || STOP_DEPTH.get() >= 0
 }
 
 #[inline(always)]
@@ -970,12 +1028,12 @@ unsafe fn ci_depth(L: *mut lua_State) -> isize {
 /// Single-step interpreter, before instruction `pc` of `p`: true when the
 /// run should stop and return to native code.
 pub unsafe fn should_stop(L: *mut lua_State, p: *mut Proto, pc: *const crate::lobject::Instruction) -> bool {
-    let d = STOP_DEPTH.with(|d| d.get());
-    if d < 0 || STOP_L.with(|l| l.get()) != L as usize {
+    let d = STOP_DEPTH.get();
+    if d < 0 || STOP_L.get() != L as usize {
         return false;
     }
     let cur = ci_depth(L);
-    let stop = if STOP_NATIVE.with(|s| s.get()) {
+    let stop = if STOP_NATIVE.get() {
         // (not inside a call from C made during the run: that call must
         // return to its C caller)
         !is_recording() && native_entry(p, pc) && (d + 1..=cur).all(|j| (*(*L).base_ci.offset(j)).flags & crate::lobject::LUA_CALLINFO_RETURN == 0)
@@ -983,10 +1041,10 @@ pub unsafe fn should_stop(L: *mut lua_State, p: *mut Proto, pc: *const crate::lo
         // the frame returned: its caller continues in the interpreter
         true
     } else {
-        cur == d && !is_recording() && (STOP_ANY.with(|s| s.get()) || native_entry(p, pc))
+        cur == d && !is_recording() && (STOP_ANY.get() || native_entry(p, pc))
     };
     if stop {
-        STOPPED.with(|s| s.set(true));
+        STOPPED.set(true);
     }
     stop
 }
@@ -1004,13 +1062,13 @@ struct StopGuard(isize, usize);
 impl StopGuard {
     /// Stops single-step runs of `L` at CallInfo depth `depth` until dropped.
     fn set(L: *mut lua_State, depth: isize) -> StopGuard {
-        StopGuard(STOP_DEPTH.with(|d| d.replace(depth)), STOP_L.with(|l| l.replace(L as usize)))
+        StopGuard(STOP_DEPTH.replace(depth), STOP_L.replace(L as usize))
     }
 }
 impl Drop for StopGuard {
     fn drop(&mut self) {
-        STOP_L.with(|l| l.set(self.1));
-        STOP_DEPTH.with(|d| d.set(self.0));
+        STOP_L.set(self.1);
+        STOP_DEPTH.set(self.0);
     }
 }
 
@@ -1020,9 +1078,9 @@ impl Drop for StopGuard {
 unsafe fn run_until_native(L: *mut lua_State, pc: *const crate::lobject::Instruction, depth: isize) -> usize {
     (*(*L).ci).savedpc = pc;
     let _g = StopGuard::set(L, depth);
-    STOPPED.with(|s| s.set(false));
+    STOPPED.set(false);
     crate::lvmexecute::execute_single_step(L);
-    if STOPPED.with(|s| s.replace(false)) {
+    if STOPPED.replace(false) {
         if ci_depth(L) == depth {
             (*(*L).ci).savedpc as usize
         } else {
@@ -1039,12 +1097,12 @@ unsafe fn run_until_native(L: *mut lua_State, pc: *const crate::lobject::Instruc
 /// changed, or a recording just ran); 2: the VM was left; 3 + pc: continue
 /// at pc in this function.
 pub unsafe fn threaded_backedge(L: *mut lua_State, p: *mut Proto, header: u32, base: StkId) -> u32 {
-    let t = TICK.with(|t| t.get());
+    let t = TICK.get();
     if t > 1 {
-        TICK.with(|c| c.set(t - 1));
+        TICK.set(t - 1);
         return 0;
     }
-    TICK.with(|c| c.set(fflags::TRACE_TICK.get() as u32));
+    TICK.set(fflags::TRACE_TICK.get() as u32);
     if is_recording() {
         return 0;
     }
@@ -1066,11 +1124,11 @@ pub unsafe fn threaded_backedge(L: *mut lua_State, p: *mut Proto, header: u32, b
     }
     match r {
         _ if is_recording() => {
-            let _g = StopAnyGuard(STOP_ANY.with(|s| s.replace(true)));
+            let _g = StopAnyGuard(STOP_ANY.replace(true));
             let _d = StopGuard::set(L, depth);
-            STOPPED.with(|s| s.set(false));
+            STOPPED.set(false);
             crate::lvmexecute::execute_single_step(L);
-            if STOPPED.with(|s| s.replace(false)) {
+            if STOPPED.replace(false) {
                 1
             } else {
                 2
@@ -1086,7 +1144,7 @@ pub unsafe fn threaded_backedge(L: *mut lua_State, p: *mut Proto, header: u32, b
 struct StopAnyGuard(bool);
 impl Drop for StopAnyGuard {
     fn drop(&mut self) {
-        STOP_ANY.with(|s| s.set(self.0));
+        STOP_ANY.set(self.0);
     }
 }
 
@@ -1137,9 +1195,17 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
     // the cached trace: run it, and handle the common exits right here
     if cell.entry != 0 && cell.gen == state::generation() && !is_recording() && (*L).stack_last.offset_from(base) >= cell.need as isize {
         let f: compiler::TraceFn = std::mem::transmute(cell.entry);
-        let t0 = if timed { cycles() } else { 0 };
+        // once the trace has sent a frame to the interpreter (see
+        // `slow_resume`), 1 run in 16 is timed for the comparison; a trace
+        // that never does pays a counter and a compare
+        cell.runs = cell.runs.wrapping_add(1);
+        let sample = cell.fails != 0 && cell.runs & 15 == 0;
+        let t0 = if timed || sample { cycles() } else { 0 };
         let ex = f(base, L);
-        let ran = if timed { cycles().wrapping_sub(t0) } else { 0 };
+        let ran = if timed || sample { cycles().wrapping_sub(t0) } else { 0 };
+        if sample {
+            cell.trace_cyc = cell.trace_cyc.saturating_add(ran.saturating_mul(16));
+        }
         if ex == trace::EXIT_LEFT_VM {
             return 0;
         }
@@ -1154,7 +1220,10 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
                     note_run(cell, ran);
                 }
                 let npc = code.add((e & !trace::FAST_EXIT) as usize);
-                return if native_entry(p, npc) { npc as usize } else { run_until_native(L, npc, depth) };
+                if native_entry(p, npc) {
+                    return npc as usize;
+                }
+                return slow_resume(L, npc, depth, cell, p, header);
             }
         }
         // anything else: the full treatment
@@ -1171,12 +1240,20 @@ pub unsafe extern "sysv64-unwind" fn native_loop_hook(
         if timed {
             note_run(cell, ran);
         }
-        return if resume == RESUME_FRAME {
-            run_until_native(L, (*(*L).ci).savedpc, depth)
-        } else {
-            let npc = code.add(resume as usize);
-            if is_recording() || !native_entry(p, npc) { run_until_native(L, npc, depth) } else { npc as usize }
-        };
+        if resume == RESUME_FRAME {
+            if !is_recording() {
+                return slow_resume(L, (*(*L).ci).savedpc, depth, cell, p, header);
+            }
+            return run_until_native(L, (*(*L).ci).savedpc, depth);
+        }
+        let npc = code.add(resume as usize);
+        if is_recording() {
+            return run_until_native(L, npc, depth);
+        }
+        if !native_entry(p, npc) {
+            return slow_resume(L, npc, depth, cell, p, header);
+        }
+        return npc as usize;
     }
     if timed {
         LAST_RUN.set(u64::MAX);
@@ -1239,7 +1316,14 @@ pub struct FuncCell {
     entry: usize,
     gen: u64,
     proto: usize,
+    /// runs of the function trace, and exits from it that no side trace
+    /// continues (too many of those: the trace is dropped)
+    runs: u32,
+    fails: u32,
 }
+
+/// Exits a function trace may take before they count against it.
+const FUNC_FAIL_MIN: u32 = 256;
 
 /// `func_hook` result: go on with the function's native code.
 const FUNC_GO_ON: usize = 3;
@@ -1257,7 +1341,7 @@ static END_EXIT: std::cell::RefCell<Vec<(u32, u32, u32)>> = std::cell::RefCell::
 
 /// A new cell for native code of `p` (lives as long as the code).
 pub fn new_func_cell(p: *mut Proto) -> *mut FuncCell {
-    let c = Box::leak(Box::new(FuncCell { ctr: 1, skip: 0, entry: 0, gen: 0, proto: p as usize })) as *mut FuncCell;
+    let c = Box::leak(Box::new(FuncCell { ctr: 1, skip: 0, entry: 0, gen: 0, proto: p as usize, runs: 0, fails: 0 })) as *mut FuncCell;
     FUNC_CELLS.with(|m| m.borrow_mut().entry(p as usize).or_default().push(c as usize));
     c
 }
@@ -1312,6 +1396,7 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
         let f: compiler::TraceFn = std::mem::transmute(cell.entry);
         let timed = cycle_heuristics();
         let t0 = if timed { cycles() } else { 0 };
+        cell.runs = cell.runs.saturating_add(1);
         let ex = f(base, L);
         if timed {
             LAST_RUN.set(cycles().wrapping_sub(t0));
@@ -1357,11 +1442,11 @@ pub unsafe extern "sysv64-unwind" fn func_hook(L: *mut lua_State, pc: *const cra
 #[cfg(all(target_arch = "x86_64", windows))]
 unsafe fn func_interp(L: *mut lua_State, pc: *const crate::lobject::Instruction, depth: isize) -> usize {
     (*(*L).ci).savedpc = pc;
-    let _n = StopNativeGuard(STOP_NATIVE.with(|s| s.replace(true)));
+    let _n = StopNativeGuard(STOP_NATIVE.replace(true));
     let _g = StopGuard::set(L, depth);
-    STOPPED.with(|s| s.set(false));
+    STOPPED.set(false);
     crate::lvmexecute::execute_single_step(L);
-    if STOPPED.with(|s| s.replace(false)) {
+    if STOPPED.replace(false) {
         func_resume(L)
     } else {
         crate::lvmexecute::NATIVE_LEAVE
@@ -1371,7 +1456,7 @@ unsafe fn func_interp(L: *mut lua_State, pc: *const crate::lobject::Instruction,
 struct StopNativeGuard(bool);
 impl Drop for StopNativeGuard {
     fn drop(&mut self) {
-        STOP_NATIVE.with(|s| s.set(self.0));
+        STOP_NATIVE.set(self.0);
     }
 }
 
@@ -1385,7 +1470,7 @@ unsafe fn func_resume(L: *mut lua_State) -> usize {
 
 /// After function trace of `p` returned `ex`: where things go on.
 #[cfg(all(target_arch = "x86_64", windows))]
-unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, depth: isize) -> usize {
+unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &mut FuncCell, depth: isize) -> usize {
     use crate::lvmexecute::{NATIVE_EXIT, NATIVE_INTERP, NATIVE_LEAVE};
     if ex == trace::EXIT_LEFT_VM {
         return NATIVE_LEAVE;
@@ -1436,6 +1521,24 @@ unsafe fn func_exit(L: *mut lua_State, p: *mut Proto, ex: u32, cell: &FuncCell, 
     if is_recording() {
         // a side trace is recorded from the exit
         return func_interp(L, (*ci).savedpc, depth);
+    }
+    if ex & 0x8000_0000 == 0 && header == trace::FUNC_HEADER {
+        // An exit no side trace took (its tries used up, or still warming
+        // up) costs far more than the call it was on. When they come with
+        // more than 1 in 9 runs, the method JIT runs the function better
+        // (ack: 14M exits at its first guard, 5x slower than without).
+        cell.fails = cell.fails.saturating_add(1);
+        if cell.fails >= FUNC_FAIL_MIN && cell.fails.saturating_mul(8) >= cell.runs {
+            let reason = trace::AbortReason::Internal("function trace exits too often".into());
+            debug::log(debug::Event::TraceAbort { id: id.0, pc: 0, reason: &reason });
+            state::with(|s| {
+                let key = (p as usize, trace::FUNC_HEADER);
+                s.remove_root(key);
+                s.hot.disable(key);
+                s.note_abort((id, 0, reason));
+            });
+            cell.entry = 0;
+        }
     }
     // (an exit at the function's entry: its own code, after the hook)
     if (*ci).p == p && (*ci).savedpc == (*p).code as *const _ {
