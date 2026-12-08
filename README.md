@@ -8,6 +8,10 @@
   <a href="https://luau.org">Luau</a>, rewritten from scratch in Rust, JIT included.
 </p>
 
+<p align="center">
+  <b><a href="https://spjreach.github.io/luaurs/">Documentation</a></b>: getting started, embedding, the JITs, and every library function.
+</p>
+
 ---
 
 luaurs started as a fun experiment: could the whole Luau toolchain (parser, compiler, VM and
