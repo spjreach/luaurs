@@ -1505,8 +1505,13 @@ impl Recorder {
             // R(A)[aux + i] = R(B + i): one store each
             let n = if c == 0 {
                 let top = self.top.ok_or(AbortReason::UnsupportedType("SETLIST without a known top"))?;
+                let n = top - (self.b.off + bb);
+                if n != 0 {
+                    // Let the VM grow the array once and copy the entire vararg list.
+                    Self::observe_array(base, a, aux as usize + n - 2, true)?;
+                }
                 self.set_top(None);
-                top - (self.b.off + bb)
+                n
             } else {
                 c - 1
             };

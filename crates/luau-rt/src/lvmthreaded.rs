@@ -4433,7 +4433,7 @@ while argi < argend {
     argi = argi.add(1);
 }
 (*L).top = if (*p).is_vararg != 0 { argi } else { (*ci).top };
-if !(*p).execdata.is_null() || lazy_native(p) {
+if !(*p).execdata.is_null() {
     become native_enter(L, (*p).codeentry, nbase, (*p).k);
 }
 become dispatch(L, (*p).codeentry, nbase, (*p).k);
@@ -4773,7 +4773,7 @@ while argi < argend {
     argi = argi.add(1);
 }
 (*L).top = if (*p).is_vararg != 0 { argi } else { (*ci).top };
-if !(*p).execdata.is_null() || lazy_native(p) {
+if !(*p).execdata.is_null() {
     become native_enter(L, (*p).codeentry, nbase, (*p).k);
 }
 become dispatch(L, (*p).codeentry, nbase, (*p).k);
@@ -11274,9 +11274,9 @@ unsafe extern "sysv64-unwind" fn h_OP_SET_LIST(L: *mut lua_State, mut pc: *const
                     protect_pc!();
                     luaH_resizearray(L, h, last);
                 }
-                let array = (*h).array;
-                for i in 0..c as usize {
-                    setobj(array.add(index as usize + i - 1), rb.add(i));
+                if c > 0 {
+                    let dest = (*h).array.add(index as usize - 1);
+                    std::ptr::copy_nonoverlapping(rb, dest, c as usize);
                 }
                 luaC_barrierfast(L, h);
     }
@@ -26707,9 +26707,9 @@ pub(crate) unsafe extern "sysv64-unwind" fn st_OP_SET_LIST(L: *mut lua_State, mu
                     protect_pc!();
                     luaH_resizearray(L, h, last);
                 }
-                let array = (*h).array;
-                for i in 0..c as usize {
-                    setobj(array.add(index as usize + i - 1), rb.add(i));
+                if c > 0 {
+                    let dest = (*h).array.add(index as usize - 1);
+                    std::ptr::copy_nonoverlapping(rb, dest, c as usize);
                 }
                 luaC_barrierfast(L, h);
     }

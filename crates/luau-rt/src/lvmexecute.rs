@@ -1306,9 +1306,9 @@ unsafe fn execute<const SS: bool>(L: *mut lua_State) {
                     protect_pc!();
                     luaH_resizearray(L, h, last);
                 }
-                let array = (*h).array;
-                for i in 0..c as usize {
-                    setobj(array.add(index as usize + i - 1), rb.add(i));
+                if c > 0 {
+                    let dest = (*h).array.add(index as usize - 1);
+                    std::ptr::copy_nonoverlapping(rb, dest, c as usize);
                 }
                 luaC_barrierfast(L, h);
             }

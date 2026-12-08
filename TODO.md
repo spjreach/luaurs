@@ -58,7 +58,7 @@ Claude:
 
 sol (prompt: `prompt-for-sol-4.md`):
 - [x] [sol] metamethod-arith: no gain, closed. The native single-result return shortcut was neutral for proxy arithmetic and slightly slower for table arithmetic. In 21 interleaved pairs, method JIT table 21.0008 → 22.1546 ms (paired 1.0143x), proxy 21.8021 → 21.6053 ms (0.9957x). Tracing table 0.0476 → 0.0476 ms (1.0000x), proxy 21.6547 → 21.7522 ms (1.0036x). These metatables are frozen and already cache arithmetic metamethods.
-- [ ] [sol] table-marshal: `{...}` / `{n=select(...)}` / `table.pack` (method JIT `table.pack` 1.18x; traced `{...}` 3.7x).
+- [x] [sol] table-marshal: copy `table.pack` and VM `SETLIST` slots in bulk. Let the VM handle vararg lists that need array growth instead of tracing each insertion. Against `c21c5f8` over 15 pairs, traced `{...}` 23.83 → 6.69 ms, traced `{n=select(...), ...}` 35.03 → 10.43 ms, method JIT `table.pack` 8.90 → 8.41 ms.
 - [ ] [sol] pcall-paths: `pcall` with yield 1.17x, `xpcall` return 1.10x.
 - [ ] [sol] strings: `string.gsub` short string 1.10x, `%s` interpolation, `string.upper` on short input (1.4 ns against LuaJIT's 0.5).
 - [ ] [sol] air (1.14x) and pcmmix (1.09x): profile, fix what is in the runtime.

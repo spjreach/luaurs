@@ -311,8 +311,8 @@ unsafe fn tpack(L: *mut lua_State) -> i32 {
     let n = lua_gettop(L);
     lua_createtable(L, n, 1);
     let t = hvalue((*L).top.sub(1));
-    for i in 0..n as usize {
-        setobj((*t).array.add(i), (*L).base.add(i));
+    if n > 0 {
+        std::ptr::copy_nonoverlapping((*L).base, (*t).array, n as usize);
     }
     let g = (*L).global;
     if (*g).str_n.is_null() {
