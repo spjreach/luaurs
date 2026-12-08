@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Queue and resume cooperative work from Luau scripts.">
+<title>task · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="task">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html" aria-current="page">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">luaurs extension</p>
+<h1>task</h1>
+<p class="lead">Queue and resume cooperative work from Luau scripts.</p></header>
+<p class="source">Implementation <code>ltasklib.rs</code></p>
+<p>The CLI drains the scheduler after script execution or a scheduler-managed yield. Use <code>Luau::run_scheduler()</code> to drain pending work when embedding. Scheduled thread errors are printed with a stack trace.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="task-spawn">
+<h3><a class="anchor" href="#task-spawn" aria-label="Link to task.spawn">#</a><code>task.spawn</code></h3>
+<p class="signature"><code>task.spawn(fnOrThread, ...): thread</code></p>
+<p>Starts a new function or immediately resumes a suspended thread. Passes remaining arguments to it. Returns the thread.</p>
+<p class="errors"><strong>Errors.</strong> Invalid input or a non-suspended thread raises. An error inside the scheduled thread is reported by the scheduler.</p><pre><code class="language-luau">local co = task.spawn(function(x) print(x) end, &quot;now&quot;)
+assert(type(co) == &quot;thread&quot;) -- now</code></pre></section>
+<section class="entry" id="task-defer">
+<h3><a class="anchor" href="#task-defer" aria-label="Link to task.defer">#</a><code>task.defer</code></h3>
+<p class="signature"><code>task.defer(fnOrThread, ...): thread</code></p>
+<p>Queues a function or thread in the deferred FIFO. The scheduler runs deferred work before timers and resumes queued threads still suspended.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">task.defer(print, &quot;later&quot;)
+print(&quot;now&quot;) -- now / later</code></pre></section>
+<section class="entry" id="task-delay">
+<h3><a class="anchor" href="#task-delay" aria-label="Link to task.delay">#</a><code>task.delay</code></h3>
+<p class="signature"><code>task.delay(seconds, fnOrThread, ...): thread</code></p>
+<p>Schedules a function or thread for the given delay and returns its thread. Negative or NaN delays are treated as zero.</p>
+<p class="errors"><strong>Errors.</strong> Requires a delay and a function or thread.</p><pre><code class="language-luau">task.delay(0, print, &quot;timer&quot;)
+print(&quot;first&quot;) -- first / timer</code></pre></section>
+<section class="entry" id="task-wait">
+<h3><a class="anchor" href="#task-wait" aria-label="Link to task.wait">#</a><code>task.wait</code></h3>
+<p class="signature"><code>task.wait(seconds = 0): number</code></p>
+<p>Yields the current thread until a scheduler timer resumes it. Returns elapsed seconds, including any scheduling delay.</p>
+<p class="errors"><strong>Errors.</strong> A non-yieldable context raises.</p><pre><code class="language-luau">local waited = task.wait(0)
+print(waited &gt;= 0) -- true</code></pre></section>
+<section class="entry" id="task-cancel">
+<h3><a class="anchor" href="#task-cancel" aria-label="Link to task.cancel">#</a><code>task.cancel</code></h3>
+<p class="signature"><code>task.cancel(thread): ()</code></p>
+<p>Removes pending scheduler entries, clears the parked marker and resets the thread.</p>
+<p class="errors"><strong>Errors.</strong> A currently running or normal thread raises.</p><pre><code class="language-luau">local co = task.defer(function() error(&quot;unexpected execution&quot;) end)
+task.cancel(co)
+print(coroutine.status(co)) -- dead</code></pre></section>
+<section class="entry" id="task-desynchronize">
+<h3><a class="anchor" href="#task-desynchronize" aria-label="Link to task.desynchronize">#</a><code>task.desynchronize</code></h3>
+<p class="signature"><code>task.desynchronize(): ()</code></p>
+<p>Compatibility function. Returns immediately with no results.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(select(&quot;#&quot;, task.desynchronize())) -- 0</code></pre></section>
+<section class="entry" id="task-synchronize">
+<h3><a class="anchor" href="#task-synchronize" aria-label="Link to task.synchronize">#</a><code>task.synchronize</code></h3>
+<p class="signature"><code>task.synchronize(): ()</code></p>
+<p>Compatibility function. Returns immediately with no results.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(select(&quot;#&quot;, task.synchronize())) -- 0</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

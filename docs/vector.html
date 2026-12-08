@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Three-component floating-point vectors and geometry operations.">
+<title>vector · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="vector">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html" aria-current="page">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>vector</h1>
+<p class="lead">Three-component floating-point vectors and geometry operations.</p></header>
+<p class="source">Implementation <code>lveclib.rs</code></p>
+<p>Use <code>.x</code>, <code>.y</code>, <code>.z</code> or their uppercase forms to read components. <code>vector.zero</code> has all components 0, and <code>vector.one</code> has all components 1.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="vector-create">
+<h3><a class="anchor" href="#vector-create" aria-label="Link to vector.create">#</a><code>vector.create</code></h3>
+<p class="signature"><code>vector.create(x, y, z = 0): vector</code></p>
+<p>Constructs a vector with 32-bit floating-point components.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.create(2, 3).Z) -- 0</code></pre></section>
+<section class="entry" id="vector-magnitude">
+<h3><a class="anchor" href="#vector-magnitude" aria-label="Link to vector.magnitude">#</a><code>vector.magnitude</code></h3>
+<p class="signature"><code>vector.magnitude(v): number</code></p>
+<p>Returns Euclidean length.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.magnitude(vector.create(3, 4))) -- 5</code></pre></section>
+<section class="entry" id="vector-normalize">
+<h3><a class="anchor" href="#vector-normalize" aria-label="Link to vector.normalize">#</a><code>vector.normalize</code></h3>
+<p class="signature"><code>vector.normalize(v): vector</code></p>
+<p>Scales v to unit length. Normalizing the zero vector produces NaN components.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.normalize(vector.create(4, 0)).x) -- 1</code></pre></section>
+<section class="entry" id="vector-cross">
+<h3><a class="anchor" href="#vector-cross" aria-label="Link to vector.cross">#</a><code>vector.cross</code></h3>
+<p class="signature"><code>vector.cross(a, b): vector</code></p>
+<p>Returns the cross product a × b.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.cross(vector.create(1, 0), vector.create(0, 1)).z) -- 1</code></pre></section>
+<section class="entry" id="vector-dot">
+<h3><a class="anchor" href="#vector-dot" aria-label="Link to vector.dot">#</a><code>vector.dot</code></h3>
+<p class="signature"><code>vector.dot(a, b): number</code></p>
+<p>Returns the sum of component products.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.dot(vector.create(1, 2), vector.create(3, 4))) -- 11</code></pre></section>
+<section class="entry" id="vector-angle">
+<h3><a class="anchor" href="#vector-angle" aria-label="Link to vector.angle">#</a><code>vector.angle</code></h3>
+<p class="signature"><code>vector.angle(a, b, axis?): number</code></p>
+<p>Returns the angle between a and b in radians. With axis, the result is negated when the dot product of a × b with axis is negative.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.deg(vector.angle(vector.create(1, 0), vector.create(0, 1)))) -- 90</code></pre></section>
+<section class="entry" id="vector-floor">
+<h3><a class="anchor" href="#vector-floor" aria-label="Link to vector.floor">#</a><code>vector.floor</code></h3>
+<p class="signature"><code>vector.floor(v): vector</code></p>
+<p>Floors each component.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.floor(vector.create(-1.5, 1.5)).x) -- -2</code></pre></section>
+<section class="entry" id="vector-ceil">
+<h3><a class="anchor" href="#vector-ceil" aria-label="Link to vector.ceil">#</a><code>vector.ceil</code></h3>
+<p class="signature"><code>vector.ceil(v): vector</code></p>
+<p>Rounds each component toward positive infinity.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.ceil(vector.create(1.5, 0)).x) -- 2</code></pre></section>
+<section class="entry" id="vector-abs">
+<h3><a class="anchor" href="#vector-abs" aria-label="Link to vector.abs">#</a><code>vector.abs</code></h3>
+<p class="signature"><code>vector.abs(v): vector</code></p>
+<p>Takes each component's absolute value.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.abs(vector.create(-2, 0)).x) -- 2</code></pre></section>
+<section class="entry" id="vector-sign">
+<h3><a class="anchor" href="#vector-sign" aria-label="Link to vector.sign">#</a><code>vector.sign</code></h3>
+<p class="signature"><code>vector.sign(v): vector</code></p>
+<p>Maps each component to -1, 0 or 1 by sign.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.sign(vector.create(-2, 3)).x) -- -1</code></pre></section>
+<section class="entry" id="vector-clamp">
+<h3><a class="anchor" href="#vector-clamp" aria-label="Link to vector.clamp">#</a><code>vector.clamp</code></h3>
+<p class="signature"><code>vector.clamp(v, min, max): vector</code></p>
+<p>Clamps each component to the corresponding minimum and maximum.</p>
+<p class="errors"><strong>Errors.</strong> A reversed or NaN bound in any component raises.</p><pre><code class="language-luau">print(vector.clamp(vector.create(3, 0), vector.zero, vector.one).x) -- 1</code></pre></section>
+<section class="entry" id="vector-max">
+<h3><a class="anchor" href="#vector-max" aria-label="Link to vector.max">#</a><code>vector.max</code></h3>
+<p class="signature"><code>vector.max(v, ...vectors): vector</code></p>
+<p>Returns the component-wise maximum of all supplied vectors.</p>
+<p class="errors"><strong>Errors.</strong> Requires at least one vector.</p><pre><code class="language-luau">print(vector.max(vector.zero, vector.create(2, -1)).x) -- 2</code></pre></section>
+<section class="entry" id="vector-min">
+<h3><a class="anchor" href="#vector-min" aria-label="Link to vector.min">#</a><code>vector.min</code></h3>
+<p class="signature"><code>vector.min(v, ...vectors): vector</code></p>
+<p>Returns the component-wise minimum of all supplied vectors.</p>
+<p class="errors"><strong>Errors.</strong> Requires at least one vector.</p><pre><code class="language-luau">print(vector.min(vector.zero, vector.create(2, -1)).y) -- -1</code></pre></section>
+<section class="entry" id="vector-lerp">
+<h3><a class="anchor" href="#vector-lerp" aria-label="Link to vector.lerp">#</a><code>vector.lerp</code></h3>
+<p class="signature"><code>vector.lerp(a, b, t): vector</code></p>
+<p>Interpolates each component with weight t. Values outside [0, 1] extrapolate.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(vector.lerp(vector.zero, vector.create(4, 0), 0.5).x) -- 2</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

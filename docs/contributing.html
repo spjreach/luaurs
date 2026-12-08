@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Find the conformance, bytecode and benchmark tools used in this repository.">
+<title>Testing &amp; contributing · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="contributing">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html" aria-current="page">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>Testing &amp; contributing</h1>
+<p class="lead">Find the conformance, bytecode and benchmark tools used in this repository.</p></header>
+<h2 id="prepare">Prepare the tools</h2>
+<p>Build release binaries from the root. On Windows the verification tooling assumes Git Bash, PowerShell, Python and Cargo. For reference comparisons set <code>LUAU_REF</code> to a C++ Luau executable. The benchmark comparison tooling can also use a <code>LUAJIT</code> executable.</p><pre><code class="language-sh">CARGO_BUILD_JOBS=2 cargo build --release
+cargo test --release</code></pre><h2 id="conformance">Conformance and differentials</h2>
+<p><code>tests/conformance</code> holds upstream Luau conformance scripts. The CLI’s harness installs the globals and feature settings required by these tests. <code>sweep.sh</code> runs the conformance suite. <code>tools/jitdiff.sh</code> compares output across VM configurations using cases in <code>tests/jit</code> and the selected suite or arguments.</p><pre><code class="language-sh">bash sweep.sh
+LUAU_CODEGEN=0 bash sweep.sh
+bash tools/jitdiff.sh</code></pre><h2 id="scripts">Verification scripts</h2>
+<dl class="definitions">
+<dt><code>tools/bccheck.sh</code></dt>
+<dd>Compiles <code>tools/benchmarks/bytecode.luau</code> with both compilers and compares exact bytes across all nine combinations of <code>-O0…2</code> and <code>-g0…2</code>. Expects the C++ compiler alongside <code>LUAU_REF</code>. Override it with <code>LUAU_REF_COMPILE</code>, or choose the Rust compiler with <code>LUAU_COMPILE</code>.</dd>
+<dt><code>tools/big_nobench.sh</code></dt>
+<dd>Runs the watchdog matrix, conformance and JIT differential configurations, fuzz comparisons and release tests. Set <code>LUAU_REF</code> for fuzz comparisons. In CI the fuzzer is skipped when the reference executable is absent. Trace benchmark failures are reported in this wrapper.</dd>
+<dt><code>tools/tracebench.sh</code></dt>
+<dd>Runs each benchmark program first with the method JIT and then with tracing for the programs that passed. Newly failing traced runs cause the standalone script to fail. Known exceptions come from <code>tools/trace_known_failures.txt</code>. Override the binary with <code>BIN</code>.</dd>
+</dl><pre><code class="language-sh">bash tools/bccheck.sh
+bash tools/big_nobench.sh
+bash tools/tracebench.sh</code></pre><h2 id="benchmarks">Benchmarking changes</h2>
+<p><code>bench/</code> contains the upstream benchmark suite. <code>tools/benchrep.sh</code> compares a checkout against a C++ Luau reference. <code>tools/ab.sh</code> measures interleaved runs and reports in-script time. Preserve conformance and bytecode compatibility, and substantiate improvements with interleaved medians and broader regression checks. See <code>tools/README.md</code> and <code>TODO.md</code> in the repository for watchdog, process-priority and profiling instructions.</p><pre><code class="language-sh">bash tools/benchrep.sh .
+BENCHES=sn_1000 N=11 bash tools/ab.sh</code></pre></article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

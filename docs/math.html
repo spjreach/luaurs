@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Numerical functions, interpolation, Perlin noise and pseudorandom values.">
+<title>math · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="math">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html" aria-current="page">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>math</h1>
+<p class="lead">Numerical functions, interpolation, Perlin noise and pseudorandom values.</p></header>
+<p class="source">Implementation <code>lmathlib.rs</code></p>
+<p>Inputs are Luau numbers unless a parameter specifies a seed, exponent, or integer bound. Numerical domain errors can produce NaN or infinity. Constants are <code>pi</code>, <code>huge</code> (positive infinity), <code>nan</code>, <code>e</code>, <code>phi</code>, <code>sqrt2</code>, and <code>tau</code>.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="math-abs">
+<h3><a class="anchor" href="#math-abs" aria-label="Link to math.abs">#</a><code>math.abs</code></h3>
+<p class="signature"><code>math.abs(x): number</code></p>
+<p>Absolute value.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.abs(-3)) -- 3</code></pre></section>
+<section class="entry" id="math-acos">
+<h3><a class="anchor" href="#math-acos" aria-label="Link to math.acos">#</a><code>math.acos</code></h3>
+<p class="signature"><code>math.acos(x): number</code></p>
+<p>Inverse cosine in radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.acos(1)) -- 0</code></pre></section>
+<section class="entry" id="math-asin">
+<h3><a class="anchor" href="#math-asin" aria-label="Link to math.asin">#</a><code>math.asin</code></h3>
+<p class="signature"><code>math.asin(x): number</code></p>
+<p>Inverse sine in radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.asin(0)) -- 0</code></pre></section>
+<section class="entry" id="math-atan">
+<h3><a class="anchor" href="#math-atan" aria-label="Link to math.atan">#</a><code>math.atan</code></h3>
+<p class="signature"><code>math.atan(x): number</code></p>
+<p>Inverse tangent in radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.atan(0)) -- 0</code></pre></section>
+<section class="entry" id="math-atan2">
+<h3><a class="anchor" href="#math-atan2" aria-label="Link to math.atan2">#</a><code>math.atan2</code></h3>
+<p class="signature"><code>math.atan2(y, x): number</code></p>
+<p>Quadrant-aware angle in radians for the point (x, y).</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.atan2(0, 1)) -- 0</code></pre></section>
+<section class="entry" id="math-ceil">
+<h3><a class="anchor" href="#math-ceil" aria-label="Link to math.ceil">#</a><code>math.ceil</code></h3>
+<p class="signature"><code>math.ceil(x): number</code></p>
+<p>Smallest integer-valued number greater than or equal to x.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.ceil(2.1)) -- 3</code></pre></section>
+<section class="entry" id="math-cos">
+<h3><a class="anchor" href="#math-cos" aria-label="Link to math.cos">#</a><code>math.cos</code></h3>
+<p class="signature"><code>math.cos(x): number</code></p>
+<p>Cosine of x radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.cos(0)) -- 1</code></pre></section>
+<section class="entry" id="math-cosh">
+<h3><a class="anchor" href="#math-cosh" aria-label="Link to math.cosh">#</a><code>math.cosh</code></h3>
+<p class="signature"><code>math.cosh(x): number</code></p>
+<p>Hyperbolic cosine.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.cosh(0)) -- 1</code></pre></section>
+<section class="entry" id="math-deg">
+<h3><a class="anchor" href="#math-deg" aria-label="Link to math.deg">#</a><code>math.deg</code></h3>
+<p class="signature"><code>math.deg(x): number</code></p>
+<p>Converts radians to degrees.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.deg(math.pi)) -- 180</code></pre></section>
+<section class="entry" id="math-exp">
+<h3><a class="anchor" href="#math-exp" aria-label="Link to math.exp">#</a><code>math.exp</code></h3>
+<p class="signature"><code>math.exp(x): number</code></p>
+<p>Raises e to x.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.exp(0)) -- 1</code></pre></section>
+<section class="entry" id="math-floor">
+<h3><a class="anchor" href="#math-floor" aria-label="Link to math.floor">#</a><code>math.floor</code></h3>
+<p class="signature"><code>math.floor(x): number</code></p>
+<p>Largest integer-valued number less than or equal to x.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.floor(-2.1)) -- -3</code></pre></section>
+<section class="entry" id="math-fmod">
+<h3><a class="anchor" href="#math-fmod" aria-label="Link to math.fmod">#</a><code>math.fmod</code></h3>
+<p class="signature"><code>math.fmod(x, y): number</code></p>
+<p>Remainder from division truncated toward zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.fmod(-5, 3)) -- -2</code></pre></section>
+<section class="entry" id="math-log10">
+<h3><a class="anchor" href="#math-log10" aria-label="Link to math.log10">#</a><code>math.log10</code></h3>
+<p class="signature"><code>math.log10(x): number</code></p>
+<p>Base-ten logarithm.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.log10(100)) -- 2</code></pre></section>
+<section class="entry" id="math-pow">
+<h3><a class="anchor" href="#math-pow" aria-label="Link to math.pow">#</a><code>math.pow</code></h3>
+<p class="signature"><code>math.pow(x, y): number</code></p>
+<p>Raises x to power y.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.pow(2, 5)) -- 32</code></pre></section>
+<section class="entry" id="math-rad">
+<h3><a class="anchor" href="#math-rad" aria-label="Link to math.rad">#</a><code>math.rad</code></h3>
+<p class="signature"><code>math.rad(x): number</code></p>
+<p>Converts degrees to radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.rad(0)) -- 0</code></pre></section>
+<section class="entry" id="math-sin">
+<h3><a class="anchor" href="#math-sin" aria-label="Link to math.sin">#</a><code>math.sin</code></h3>
+<p class="signature"><code>math.sin(x): number</code></p>
+<p>Sine of x radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.sin(0)) -- 0</code></pre></section>
+<section class="entry" id="math-sinh">
+<h3><a class="anchor" href="#math-sinh" aria-label="Link to math.sinh">#</a><code>math.sinh</code></h3>
+<p class="signature"><code>math.sinh(x): number</code></p>
+<p>Hyperbolic sine.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.sinh(0)) -- 0</code></pre></section>
+<section class="entry" id="math-sqrt">
+<h3><a class="anchor" href="#math-sqrt" aria-label="Link to math.sqrt">#</a><code>math.sqrt</code></h3>
+<p class="signature"><code>math.sqrt(x): number</code></p>
+<p>Square root.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.sqrt(81)) -- 9</code></pre></section>
+<section class="entry" id="math-tan">
+<h3><a class="anchor" href="#math-tan" aria-label="Link to math.tan">#</a><code>math.tan</code></h3>
+<p class="signature"><code>math.tan(x): number</code></p>
+<p>Tangent of x radians.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.tan(0)) -- 0</code></pre></section>
+<section class="entry" id="math-tanh">
+<h3><a class="anchor" href="#math-tanh" aria-label="Link to math.tanh">#</a><code>math.tanh</code></h3>
+<p class="signature"><code>math.tanh(x): number</code></p>
+<p>Hyperbolic tangent.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.tanh(0)) -- 0</code></pre></section>
+<section class="entry" id="math-sign">
+<h3><a class="anchor" href="#math-sign" aria-label="Link to math.sign">#</a><code>math.sign</code></h3>
+<p class="signature"><code>math.sign(x): number</code></p>
+<p>Returns -1, 0, or 1 according to the sign of x.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.sign(-5)) -- -1</code></pre></section>
+<section class="entry" id="math-round">
+<h3><a class="anchor" href="#math-round" aria-label="Link to math.round">#</a><code>math.round</code></h3>
+<p class="signature"><code>math.round(x): number</code></p>
+<p>Rounds to the nearest integer-valued number with halfway cases away from zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.round(-2.5)) -- -3</code></pre></section>
+<section class="entry" id="math-ldexp">
+<h3><a class="anchor" href="#math-ldexp" aria-label="Link to math.ldexp">#</a><code>math.ldexp</code></h3>
+<p class="signature"><code>math.ldexp(mantissa, exponent): number</code></p>
+<p>Returns mantissa multiplied by 2 to an integer exponent.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.ldexp(0.75, 3)) -- 6</code></pre></section>
+<section class="entry" id="math-log">
+<h3><a class="anchor" href="#math-log" aria-label="Link to math.log">#</a><code>math.log</code></h3>
+<p class="signature"><code>math.log(x, base?): number</code></p>
+<p>Logarithm with natural base by default, or the supplied base.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.log(8, 2)) -- 3</code></pre></section>
+<section class="entry" id="math-min">
+<h3><a class="anchor" href="#math-min" aria-label="Link to math.min">#</a><code>math.min</code></h3>
+<p class="signature"><code>math.min(x, ...numbers): number</code></p>
+<p>Smallest argument.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.min(4, 1, 3)) -- 1</code></pre></section>
+<section class="entry" id="math-max">
+<h3><a class="anchor" href="#math-max" aria-label="Link to math.max">#</a><code>math.max</code></h3>
+<p class="signature"><code>math.max(x, ...numbers): number</code></p>
+<p>Largest argument.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.max(4, 1, 3)) -- 4</code></pre></section>
+<section class="entry" id="math-noise">
+<h3><a class="anchor" href="#math-noise" aria-label="Link to math.noise">#</a><code>math.noise</code></h3>
+<p class="signature"><code>math.noise(x, y = 0, z = 0): number</code></p>
+<p>Samples Perlin noise at the given coordinates.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.noise(1, 2, 3)) -- 0</code></pre></section>
+<section class="entry" id="math-map">
+<h3><a class="anchor" href="#math-map" aria-label="Link to math.map">#</a><code>math.map</code></h3>
+<p class="signature"><code>math.map(x, inMin, inMax, outMin, outMax): number</code></p>
+<p>Linearly maps x from the input range to the output range, allowing extrapolation.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.map(5, 0, 10, 0, 100)) -- 50</code></pre></section>
+<section class="entry" id="math-lerp">
+<h3><a class="anchor" href="#math-lerp" aria-label="Link to math.lerp">#</a><code>math.lerp</code></h3>
+<p class="signature"><code>math.lerp(a, b, t): number</code></p>
+<p>Linearly interpolates a to b using weight t, allowing extrapolation.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.lerp(2, 6, 0.25)) -- 3</code></pre></section>
+<section class="entry" id="math-isnan">
+<h3><a class="anchor" href="#math-isnan" aria-label="Link to math.isnan">#</a><code>math.isnan</code></h3>
+<p class="signature"><code>math.isnan(x): boolean</code></p>
+<p>Tests whether x is NaN.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.isnan(0/0)) -- true</code></pre></section>
+<section class="entry" id="math-isinf">
+<h3><a class="anchor" href="#math-isinf" aria-label="Link to math.isinf">#</a><code>math.isinf</code></h3>
+<p class="signature"><code>math.isinf(x): boolean</code></p>
+<p>Tests whether x is positive or negative infinity.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.isinf(math.huge)) -- true</code></pre></section>
+<section class="entry" id="math-isfinite">
+<h3><a class="anchor" href="#math-isfinite" aria-label="Link to math.isfinite">#</a><code>math.isfinite</code></h3>
+<p class="signature"><code>math.isfinite(x): boolean</code></p>
+<p>Tests whether x is finite.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.isfinite(math.huge)) -- false</code></pre></section>
+<section class="entry" id="math-frexp">
+<h3><a class="anchor" href="#math-frexp" aria-label="Link to math.frexp">#</a><code>math.frexp</code></h3>
+<p class="signature"><code>math.frexp(x): (number, number)</code></p>
+<p>Decomposes x into a mantissa and binary exponent.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.frexp(8)) -- 0.5, 4</code></pre></section>
+<section class="entry" id="math-modf">
+<h3><a class="anchor" href="#math-modf" aria-label="Link to math.modf">#</a><code>math.modf</code></h3>
+<p class="signature"><code>math.modf(x): (number, number)</code></p>
+<p>Returns the integer part truncated toward zero and the signed fractional part.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(math.modf(-2.5)) -- -2, -0.5</code></pre></section>
+<section class="entry" id="math-clamp">
+<h3><a class="anchor" href="#math-clamp" aria-label="Link to math.clamp">#</a><code>math.clamp</code></h3>
+<p class="signature"><code>math.clamp(x, min, max): number</code></p>
+<p>Restricts x to the inclusive interval [min, max].</p>
+<p class="errors"><strong>Errors.</strong> Bounds in reverse order or NaN bounds raise.</p><pre><code class="language-luau">print(math.clamp(12, 0, 10)) -- 10</code></pre></section>
+<section class="entry" id="math-random">
+<h3><a class="anchor" href="#math-random" aria-label="Link to math.random">#</a><code>math.random</code></h3>
+<p class="signature"><code>math.random() or math.random(upper) or math.random(lower, upper): number</code></p>
+<p>Returns a pseudorandom number from [0, 1) without arguments or a uniformly selected integer from the inclusive bounds. One argument means 1 through upper.</p>
+<p class="errors"><strong>Errors.</strong> Empty intervals, oversized intervals, and excess arguments raise.</p><pre><code class="language-luau">print(math.random(9, 9)) -- 9</code></pre></section>
+<section class="entry" id="math-randomseed">
+<h3><a class="anchor" href="#math-randomseed" aria-label="Link to math.randomseed">#</a><code>math.randomseed</code></h3>
+<p class="signature"><code>math.randomseed(seed): ()</code></p>
+<p>Resets the VM's pseudorandom generator from the integer seed.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">math.randomseed(42)
+local x = math.random()
+math.randomseed(42)
+print(x == math.random()) -- true</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

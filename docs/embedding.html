@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Use the luaurs crate to run Luau and exchange values and functions with Rust.">
+<title>Embedding in Rust · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="embedding">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html" aria-current="page">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>Embedding in Rust</h1>
+<p class="lead">Use the luaurs crate to run Luau and exchange values and functions with Rust.</p></header>
+<h2 id="dependency">Add the dependency</h2>
+<p>The repository README shows the git dependency below. Build the consuming project with nightly Rust because the VM uses <code>explicit_tail_calls</code>.</p><pre><code class="language-toml">[dependencies]
+luaurs = { git = &quot;https://github.com/spjreach/luaurs&quot; }</code></pre><pre><code class="language-sh">cargo +nightly run</code></pre><h2 id="first-state">Create a state and call across the boundary</h2>
+<p><code>Luau::new()</code> opens the standard libraries and the default extensions. <code>load</code> creates a chunk. Use <code>exec</code> for side effects, <code>eval</code> to convert the first result, or <code>call</code> to supply arguments and collect all returned values.</p><pre><code class="language-rust">use luaurs::{Error, Function, Luau, Value};
+
+fn main() -&gt; Result&lt;(), Error&gt; {
+    let lua = Luau::new();
+    lua.load(r#&quot;print(&quot;Hello from &quot; .. _VERSION)&quot;#).exec()?;
+
+    let answer: f64 = lua.load(&quot;return 6 * 7&quot;).eval()?;
+    assert_eq!(answer, 42.0);
+
+    let config = lua.create_table();
+    config.set(&quot;scale&quot;, 3)?;
+    lua.set_global(&quot;config&quot;, config)?;
+
+    let double = lua.create_function(|_, args| {
+        let x = args.first()
+            .and_then(Value::as_number)
+            .ok_or_else(|| Error::new(&quot;expected a number&quot;))?;
+        Ok(vec![Value::Number(x * 2.0)])
+    });
+    lua.set_global(&quot;double&quot;, double)?;
+
+    let compute: Function = lua
+        .load(&quot;return function(x) return double(x) * config.scale end&quot;)
+        .eval()?;
+    let result: f64 = compute.call_get((7,))?;
+    assert_eq!(result, 42.0);
+    Ok(())
+}</code></pre><p><code>create_function</code> accepts a <code>'static</code> Rust closure called with <code>&amp;Luau</code> and <code>Vec&lt;Value&gt;</code>. Return <code>Ok</code> with every result or <code>Err(Error::new(...))</code> to raise a Luau error. <code>Function::call</code> returns all values, while <code>call_get</code> converts the first result.</p>
+<h2 id="options">Configure the state</h2><pre><code class="language-rust">use luaurs::{Luau, Options};
+
+let lua = Luau::with_options(Options {
+    codegen: false,
+    sandbox: true,
+    ..Options::default()
+});</code></pre><p>Defaults are method JIT enabled where supported, optimization and debug levels both 1, sandbox off, and <code>task_library</code> on. The latter controls <code>task</code>, <code>Signal</code>, <code>Regex</code> and <code>luaurs_jit</code>. With sandboxing on, the shared library and global tables are frozen and the script environment reads through to them. The CLI installs additional entry points listed under <a href="base.html">base globals</a>.</p>
+<p>Use <code>luaurs::set_fflag(name, value)</code> before constructing a state for process-wide fast flags. A cloned <code>Luau</code> handle shares the same state.</p>
+<h2 id="values">Values, tables and userdata</h2>
+<ul>
+<li><code>Value</code> has variants for nil, booleans, numbers, exact integers, vectors, strings, tables, functions and other registry-backed objects. <code>LuauString</code> stores arbitrary bytes. <code>to_str</code> returns an option because a Luau string can contain invalid UTF-8.</li>
+<li>Pass <code>()</code>, a tuple of one to three values, or <code>Vec&lt;Value&gt;</code>. Typed return conversion supports numbers, booleans, strings, <code>Table</code>, <code>Function</code>, <code>Value</code> and <code>Option&lt;T&gt;</code>.</li>
+<li>Use <code>create_table</code> or convert Rust vectors and hash maps with <code>to_value</code>. <code>Table::get</code> and <code>set</code> honor metamethods. The raw variants bypass them. <code>pairs</code> and <code>sequence</code> collect table entries, and the typed variants surface conversion errors.</li>
+<li><code>create_userdata</code> stores a Rust value in the VM and returns a typed handle. Use <code>borrow</code>, <code>borrow_mut</code> and <code>set_metatable</code> on that handle.</li>
+</ul>
+<h2 id="errors">Reuse bytecode and handle errors</h2>
+<p><code>compile</code> produces a <code>Vec&lt;u8&gt;</code>. Use <code>bytecode()</code> on the chunk to load those bytes directly. The error type carries a <code>message</code> and an optional <code>traceback</code> for runtime failures.</p><pre><code class="language-rust">use luaurs::{Error, Luau, Value};
+
+fn main() -&gt; Result&lt;(), Error&gt; {
+    let lua = Luau::new();
+    let bytecode = lua.compile(&quot;local a, b = ... return a * b + 1&quot;)?;
+    let args = vec![Value::Number(6.0), Value::Number(7.0)];
+    let results = lua.load(&amp;bytecode).name(&quot;product&quot;).bytecode().call(args)?;
+    assert_eq!(results[0].as_number(), Some(43.0));
+
+    let error = lua.load(&quot;return missing.value&quot;).name(&quot;demo&quot;).exec().unwrap_err();
+    eprintln!(&quot;{}&quot;, error.message);
+    if let Some(trace) = error.traceback {
+        eprintln!(&quot;{trace}&quot;);
+    }
+    assert!(lua.compile(&quot;local = 1&quot;).is_err());
+    Ok(())
+}</code></pre><h2 id="runtime">Scheduler and lower-level APIs</h2>
+<p>Successful chunk calls drain work scheduled through <code>task</code>. If a chunk yields to the scheduler, the call path returns an empty result vector after the scheduler finishes. Use <code>run_scheduler</code> for work still pending after host-driven function calls. <code>used_memory_kb</code> reports VM memory and <code>gc_collect</code> runs a full collection. For the C-style VM API and compiler use <code>luaurs::luau_rt</code>, <code>luaurs::luau_compiler</code> and <code>Luau::state()</code>.</p><pre><code class="language-sh">cargo run -p luaurs --example hello
+cargo run -p luaurs --example compiled
+cargo run -p luaurs --example regex</code></pre></article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

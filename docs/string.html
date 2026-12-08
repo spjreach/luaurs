@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Work with byte strings, Luau patterns and binary layouts.">
+<title>string · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="string">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html" aria-current="page">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>string</h1>
+<p class="lead">Work with byte strings, Luau patterns and binary layouts.</p></header>
+<p class="source">Implementation <code>lstrlib.rs, lcfmt.rs</code></p>
+<p>String positions are byte indices. Pattern syntax includes character classes such as <code>%d</code>, captures in parentheses, balanced pairs <code>%bxy</code>, frontiers <code>%f[set]</code>, and the repetition operators <code>* + - ?</code>. Use <a href="utf8.html">utf8</a> for code points or <a href="regex.html">Regex</a> for regular expressions.</p>
+<h2 id="binary-layouts">Binary layouts</h2>
+<p><code>&lt;</code> and <code>=</code> select little-endian order and <code>&gt;</code> selects big-endian. Use <code>b/B</code> for 1-byte, <code>h/H</code> for 2-byte, <code>j/J</code> for 4-byte, <code>l/L</code> for 8-byte integers, or <code>i[n]/I[n]</code> for a selected width. Uppercase integer options are unsigned. <code>T</code> is a 4-byte unsigned value. <code>f</code> is a 4-byte float and <code>d/n</code> an 8-byte float. <code>c[n]</code> specifies a fixed-length string whose width is required, <code>s[n]</code> a length-prefixed string and <code>z</code> a zero-terminated string. Use <code>x</code> for one padding byte, <code>X</code> for alignment to the next option, and <code>![n]</code> for a maximum alignment. Spaces in the layout are ignored.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="string-byte">
+<h3><a class="anchor" href="#string-byte" aria-label="Link to string.byte">#</a><code>string.byte</code></h3>
+<p class="signature"><code>string.byte(s, first = 1, last = first): ...number</code></p>
+<p>Returns byte values in order for the selected inclusive slice. Negative indices count from the end. An empty slice returns no values.</p>
+<p class="errors"><strong>Errors.</strong> Excessively long result slices raise.</p><pre><code class="language-luau">print(string.byte(&quot;ABC&quot;, 1, 2)) -- 65, 66</code></pre></section>
+<section class="entry" id="string-char">
+<h3><a class="anchor" href="#string-char" aria-label="Link to string.char">#</a><code>string.char</code></h3>
+<p class="signature"><code>string.char(...bytes): string</code></p>
+<p>Builds a string from byte values in argument order.</p>
+<p class="errors"><strong>Errors.</strong> Byte arguments outside 0–255 raise.</p><pre><code class="language-luau">print(string.char(65, 66)) -- AB</code></pre></section>
+<section class="entry" id="string-find">
+<h3><a class="anchor" href="#string-find" aria-label="Link to string.find">#</a><code>string.find</code></h3>
+<p class="signature"><code>string.find(s, pattern, init = 1, plain = false): (number, number, ...any)?</code></p>
+<p>Returns inclusive byte positions for the first match plus captures, or nil. Plain mode searches literal bytes. Negative init counts from the end.</p>
+<p class="errors"><strong>Errors.</strong> Malformed or overly complex patterns can raise.</p><pre><code class="language-luau">print(string.find(&quot;a12b&quot;, &quot;(%d+)&quot;)) -- 2, 3, 12</code></pre></section>
+<section class="entry" id="string-format">
+<h3><a class="anchor" href="#string-format" aria-label="Link to string.format">#</a><code>string.format</code></h3>
+<p class="signature"><code>string.format(format, ...values): string</code></p>
+<p>Substitutes printf-style fields. Supports d/i/o/u/x/X/c, e/E/f/g/G, s, q (quoted string), * (string conversion via tostring), and %% for a percent sign.</p>
+<p class="errors"><strong>Errors.</strong> Invalid specifiers, repeated flags, excessive width or precision, and missing or incompatible arguments raise.</p><pre><code class="language-luau">print(string.format(&quot;%04d %.2f&quot;, 7, 1.5)) -- 0007 1.50</code></pre></section>
+<section class="entry" id="string-gmatch">
+<h3><a class="anchor" href="#string-gmatch" aria-label="Link to string.gmatch">#</a><code>string.gmatch</code></h3>
+<p class="signature"><code>string.gmatch(s, pattern): iterator</code></p>
+<p>Returns an iterator yielding each match's captures, or the whole match if there are no captures.</p>
+<p class="errors"><strong>Errors.</strong> Malformed pattern errors can occur when the iterator is called.</p><pre><code class="language-luau">for word in string.gmatch(&quot;one two&quot;, &quot;%a+&quot;) do print(word) end -- one / two</code></pre></section>
+<section class="entry" id="string-gsub">
+<h3><a class="anchor" href="#string-gsub" aria-label="Link to string.gsub">#</a><code>string.gsub</code></h3>
+<p class="signature"><code>string.gsub(s, pattern, replacement, limit?): (string, number)</code></p>
+<p>Returns the transformed string and number of matches. String or number replacements support %% and capture references %0–%9. Tables and functions use captures or whole-match text. A nil or false replacement preserves the match.</p>
+<p class="errors"><strong>Errors.</strong> Malformed patterns, invalid capture references, invalid replacement values, and callback failures raise.</p><pre><code class="language-luau">print(string.gsub(&quot;a1 b2&quot;, &quot;(%d)&quot;, &quot;[%1]&quot;)) -- a[1] b[2], 2</code></pre></section>
+<section class="entry" id="string-len">
+<h3><a class="anchor" href="#string-len" aria-label="Link to string.len">#</a><code>string.len</code></h3>
+<p class="signature"><code>string.len(s): number</code></p>
+<p>Returns the number of bytes in s.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(string.len(&quot;abc&quot;)) -- 3</code></pre></section>
+<section class="entry" id="string-lower">
+<h3><a class="anchor" href="#string-lower" aria-label="Link to string.lower">#</a><code>string.lower</code></h3>
+<p class="signature"><code>string.lower(s): string</code></p>
+<p>Maps ASCII uppercase letters to lowercase, preserving other bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(string.lower(&quot;ABC&quot;)) -- abc</code></pre></section>
+<section class="entry" id="string-match">
+<h3><a class="anchor" href="#string-match" aria-label="Link to string.match">#</a><code>string.match</code></h3>
+<p class="signature"><code>string.match(s, pattern, init = 1): ...any</code></p>
+<p>Returns captures or the entire match. Returns nil if no match is found. Negative init counts from the end.</p>
+<p class="errors"><strong>Errors.</strong> Malformed or overly complex patterns can raise.</p><pre><code class="language-luau">print(string.match(&quot;id=42&quot;, &quot;=(%d+)&quot;)) -- 42</code></pre></section>
+<section class="entry" id="string-rep">
+<h3><a class="anchor" href="#string-rep" aria-label="Link to string.rep">#</a><code>string.rep</code></h3>
+<p class="signature"><code>string.rep(s, count): string</code></p>
+<p>Repeats s count times. Nonpositive counts produce an empty string.</p>
+<p class="errors"><strong>Errors.</strong> Excessively long results raise.</p><pre><code class="language-luau">print(string.rep(&quot;ab&quot;, 3)) -- ababab</code></pre></section>
+<section class="entry" id="string-reverse">
+<h3><a class="anchor" href="#string-reverse" aria-label="Link to string.reverse">#</a><code>string.reverse</code></h3>
+<p class="signature"><code>string.reverse(s): string</code></p>
+<p>Reverses the bytes in s.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(string.reverse(&quot;abc&quot;)) -- cba</code></pre></section>
+<section class="entry" id="string-sub">
+<h3><a class="anchor" href="#string-sub" aria-label="Link to string.sub">#</a><code>string.sub</code></h3>
+<p class="signature"><code>string.sub(s, first, last = -1): string</code></p>
+<p>Returns an inclusive byte slice. Negative indices count from the end. Clips the range to the string and returns an empty string for an empty range.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(string.sub(&quot;abcd&quot;, -3, -2)) -- bc</code></pre></section>
+<section class="entry" id="string-upper">
+<h3><a class="anchor" href="#string-upper" aria-label="Link to string.upper">#</a><code>string.upper</code></h3>
+<p class="signature"><code>string.upper(s): string</code></p>
+<p>Maps ASCII lowercase letters to uppercase, preserving other bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(string.upper(&quot;abc&quot;)) -- ABC</code></pre></section>
+<section class="entry" id="string-split">
+<h3><a class="anchor" href="#string-split" aria-label="Link to string.split">#</a><code>string.split</code></h3>
+<p class="signature"><code>string.split(s, separator = &quot;,&quot;): table</code></p>
+<p>Splits on a literal separator and retains empty fields between or after delimiters. An empty separator splits into individual bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local parts = string.split(&quot;a::b::&quot;, &quot;::&quot;)
+print(#parts, parts[2], parts[3] == &quot;&quot;) -- 3, b, true</code></pre></section>
+<section class="entry" id="string-pack">
+<h3><a class="anchor" href="#string-pack" aria-label="Link to string.pack">#</a><code>string.pack</code></h3>
+<p class="signature"><code>string.pack(format, ...values): string</code></p>
+<p>Encodes values using binary layout directives. The format controls signedness, width, byte order, padding, and string lengths.</p>
+<p class="errors"><strong>Errors.</strong> Invalid format, out-of-range integers, oversized strings, and NUL in z fields raise.</p><pre><code class="language-luau">print(string.byte(string.pack(&quot;&lt;I2&quot;, 258), 1, 2)) -- 2, 1</code></pre></section>
+<section class="entry" id="string-packsize">
+<h3><a class="anchor" href="#string-packsize" aria-label="Link to string.packsize">#</a><code>string.packsize</code></h3>
+<p class="signature"><code>string.packsize(format): number</code></p>
+<p>Returns the byte count of a fixed-size binary layout including padding.</p>
+<p class="errors"><strong>Errors.</strong> Invalid layouts, variable-length strings, and overflowing sizes raise.</p><pre><code class="language-luau">print(string.packsize(&quot;&lt;I2I4&quot;)) -- 6</code></pre></section>
+<section class="entry" id="string-unpack">
+<h3><a class="anchor" href="#string-unpack" aria-label="Link to string.unpack">#</a><code>string.unpack</code></h3>
+<p class="signature"><code>string.unpack(format, data, position = 1): (...any, number)</code></p>
+<p>Decodes values and appends the next unread 1-based byte index. Negative starting positions count from the end.</p>
+<p class="errors"><strong>Errors.</strong> Invalid format, out-of-range position, truncated data, missing terminators, and unrepresentable integers raise.</p><pre><code class="language-luau">print(string.unpack(&quot;&lt;I2&quot;, string.char(2, 1))) -- 258, 3</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

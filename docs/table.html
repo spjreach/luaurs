@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Manage arrays, key-value tables and readonly views.">
+<title>table · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="table">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html" aria-current="page">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>table</h1>
+<p class="lead">Manage arrays, key-value tables and readonly views.</p></header>
+<p class="source">Implementation <code>ltablib.rs</code></p>
+<p>Array indices start at 1. The raw length is an array boundary. Mutating operations honor the readonly flag.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="table-concat">
+<h3><a class="anchor" href="#table-concat" aria-label="Link to table.concat">#</a><code>table.concat</code></h3>
+<p class="signature"><code>table.concat(t, separator = &quot;&quot;, first = 1, last = #t): string</code></p>
+<p>Joins selected raw array entries using the separator. Accepts strings and numbers.</p>
+<p class="errors"><strong>Errors.</strong> Any other value in the range raises.</p><pre><code class="language-luau">print(table.concat({&quot;a&quot;, &quot;b&quot;}, &quot;/&quot;)) -- a/b</code></pre></section>
+<section class="entry" id="table-foreach">
+<h3><a class="anchor" href="#table-foreach" aria-label="Link to table.foreach">#</a><code>table.foreach</code></h3>
+<p class="signature"><code>table.foreach(t, fn): any?</code></p>
+<p>Calls fn(key, value) for entries in unspecified order. Returns the first non-nil callback result, otherwise no values.</p>
+<p class="errors"><strong>Errors.</strong> Callback failures propagate.</p><pre><code class="language-luau">print(table.foreach({a = 2}, function(k, v) return k .. v end)) -- a2</code></pre></section>
+<section class="entry" id="table-foreachi">
+<h3><a class="anchor" href="#table-foreachi" aria-label="Link to table.foreachi">#</a><code>table.foreachi</code></h3>
+<p class="signature"><code>table.foreachi(t, fn): any?</code></p>
+<p>Calls fn(index, value) for indices 1 through the raw array boundary, including nil slots inside that range. Returns the first non-nil callback result, otherwise no values.</p>
+<p class="errors"><strong>Errors.</strong> Callback failures propagate.</p><pre><code class="language-luau">print(table.foreachi({4}, function(i, v) return i + v end)) -- 5</code></pre></section>
+<section class="entry" id="table-getn">
+<h3><a class="anchor" href="#table-getn" aria-label="Link to table.getn">#</a><code>table.getn</code></h3>
+<p class="signature"><code>table.getn(t): number</code></p>
+<p>Returns the raw array boundary of t.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(table.getn({4, 5})) -- 2</code></pre></section>
+<section class="entry" id="table-maxn">
+<h3><a class="anchor" href="#table-maxn" aria-label="Link to table.maxn">#</a><code>table.maxn</code></h3>
+<p class="signature"><code>table.maxn(t): number</code></p>
+<p>Returns the greatest positive numeric key, or 0 if there is none.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(table.maxn({[12] = true, x = true})) -- 12</code></pre></section>
+<section class="entry" id="table-insert">
+<h3><a class="anchor" href="#table-insert" aria-label="Link to table.insert">#</a><code>table.insert</code></h3>
+<p class="signature"><code>table.insert(t, value) or table.insert(t, position, value): ()</code></p>
+<p>Appends by default. With a position in 1 through the existing length, shifts later entries right before writing. The explicit position is an integer key.</p>
+<p class="errors"><strong>Errors.</strong> Wrong argument count, invalid key type, or readonly writes raise.</p><pre><code class="language-luau">local t = {2}
+table.insert(t, 1, 1)
+print(t[1], t[2]) -- 1, 2</code></pre></section>
+<section class="entry" id="table-remove">
+<h3><a class="anchor" href="#table-remove" aria-label="Link to table.remove">#</a><code>table.remove</code></h3>
+<p class="signature"><code>table.remove(t, position = #t): any?</code></p>
+<p>Removes and returns the array value at position and shifts later entries left. Out-of-range positions return no values.</p>
+<p class="errors"><strong>Errors.</strong> Readonly writes raise.</p><pre><code class="language-luau">local t = {1, 2}
+print(table.remove(t, 1), t[1]) -- 1, 2</code></pre></section>
+<section class="entry" id="table-sort">
+<h3><a class="anchor" href="#table-sort" aria-label="Link to table.sort">#</a><code>table.sort</code></h3>
+<p class="signature"><code>table.sort(t, less?): ()</code></p>
+<p>Sorts the array in place. The comparator must define a strict ordering. The default uses Luau's less-than operator.</p>
+<p class="errors"><strong>Errors.</strong> Readonly input, an invalid ordering, some mutations during sort, or comparator failures raise.</p><pre><code class="language-luau">local t = {3, 1, 2}
+table.sort(t)
+print(table.concat(t, &quot;,&quot;)) -- 1,2,3</code></pre></section>
+<section class="entry" id="table-pack">
+<h3><a class="anchor" href="#table-pack" aria-label="Link to table.pack">#</a><code>table.pack</code></h3>
+<p class="signature"><code>table.pack(...): table</code></p>
+<p>Builds a table with arguments at consecutive integer keys plus field n holding the total argument count, including nils.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(table.pack(&quot;a&quot;, nil).n) -- 2</code></pre></section>
+<section class="entry" id="table-unpack">
+<h3><a class="anchor" href="#table-unpack" aria-label="Link to table.unpack">#</a><code>table.unpack</code></h3>
+<p class="signature"><code>table.unpack(t, first = 1, last = #t): ...</code></p>
+<p>Returns the raw values at every index in the inclusive range, including nils. A reversed range returns no values.</p>
+<p class="errors"><strong>Errors.</strong> Too many results to unpack raises.</p><pre><code class="language-luau">print(table.unpack({4, 5, 6}, 2, 3)) -- 5, 6</code></pre></section>
+<section class="entry" id="table-move">
+<h3><a class="anchor" href="#table-move" aria-label="Link to table.move">#</a><code>table.move</code></h3>
+<p class="signature"><code>table.move(source, first, last, target, destination = source): table</code></p>
+<p>Copies an inclusive integer range to consecutive keys starting at target. Supports overlapping moves. Returns the destination.</p>
+<p class="errors"><strong>Errors.</strong> Oversized ranges, destination wraparound, and readonly writes raise.</p><pre><code class="language-luau">local t = table.move({1, 2}, 1, 2, 2, {})
+print(t[2], t[3]) -- 1, 2</code></pre></section>
+<section class="entry" id="table-create">
+<h3><a class="anchor" href="#table-create" aria-label="Link to table.create">#</a><code>table.create</code></h3>
+<p class="signature"><code>table.create(size, value? = nil): table</code></p>
+<p>Preallocates an array of size slots. If value is non-nil, fills each slot with the same value.</p>
+<p class="errors"><strong>Errors.</strong> Negative size or an allocation failure raises.</p><pre><code class="language-luau">print(table.create(3, &quot;x&quot;)[3]) -- x</code></pre></section>
+<section class="entry" id="table-find">
+<h3><a class="anchor" href="#table-find" aria-label="Link to table.find">#</a><code>table.find</code></h3>
+<p class="signature"><code>table.find(t, value, start = 1): number?</code></p>
+<p>Searches forward through the raw array until the first nil, comparing with Luau equality. Returns the index or nil. A nil search value yields nil.</p>
+<p class="errors"><strong>Errors.</strong> A start below 1 or a failing equality metamethod can raise.</p><pre><code class="language-luau">print(table.find({&quot;x&quot;, &quot;x&quot;}, &quot;x&quot;, 2)) -- 2</code></pre></section>
+<section class="entry" id="table-clear">
+<h3><a class="anchor" href="#table-clear" aria-label="Link to table.clear">#</a><code>table.clear</code></h3>
+<p class="signature"><code>table.clear(t): ()</code></p>
+<p>Removes array and hash entries in place, retaining allocated capacity.</p>
+<p class="errors"><strong>Errors.</strong> Readonly tables raise.</p><pre><code class="language-luau">local t = {1, x = true}
+table.clear(t)
+print(next(t)) -- nil</code></pre></section>
+<section class="entry" id="table-freeze">
+<h3><a class="anchor" href="#table-freeze" aria-label="Link to table.freeze">#</a><code>table.freeze</code></h3>
+<p class="signature"><code>table.freeze(t): table</code></p>
+<p>Makes t readonly and returns it. Nested tables retain their own mutability.</p>
+<p class="errors"><strong>Errors.</strong> Already-frozen tables and protected metatables raise.</p><pre><code class="language-luau">print(table.isfrozen(table.freeze({}))) -- true</code></pre></section>
+<section class="entry" id="table-isfrozen">
+<h3><a class="anchor" href="#table-isfrozen" aria-label="Link to table.isfrozen">#</a><code>table.isfrozen</code></h3>
+<p class="signature"><code>table.isfrozen(t): boolean</code></p>
+<p>Tests whether the table is readonly.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(table.isfrozen({})) -- false</code></pre></section>
+<section class="entry" id="table-clone">
+<h3><a class="anchor" href="#table-clone" aria-label="Link to table.clone">#</a><code>table.clone</code></h3>
+<p class="signature"><code>table.clone(t): table</code></p>
+<p>Returns a mutable shallow copy with the same metatable.</p>
+<p class="errors"><strong>Errors.</strong> A protected metatable raises.</p><pre><code class="language-luau">local inner = {}
+print(table.clone(table.freeze({inner}))[1] == inner) -- true</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

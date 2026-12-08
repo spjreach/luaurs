@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Read, write and copy fixed-length mutable byte sequences.">
+<title>buffer · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="buffer">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html" aria-current="page">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>buffer</h1>
+<p class="lead">Read, write and copy fixed-length mutable byte sequences.</p></header>
+<p class="source">Implementation <code>lbuflib.rs</code></p>
+<p>Byte and bit offsets start at 0. Each operation checks the accessed range. Multi-byte scalars use little-endian ordering. Numeric and integer conversions follow the VM argument checks.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="buffer-create">
+<h3><a class="anchor" href="#buffer-create" aria-label="Link to buffer.create">#</a><code>buffer.create</code></h3>
+<p class="signature"><code>buffer.create(size): buffer</code></p>
+<p>Allocates size zero-filled bytes.</p>
+<p class="errors"><strong>Errors.</strong> Negative sizes and sizes exceeding the allocation limit raise.</p><pre><code class="language-luau">local b = buffer.create(2)
+print(buffer.readu16(b, 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-fromstring">
+<h3><a class="anchor" href="#buffer-fromstring" aria-label="Link to buffer.fromstring">#</a><code>buffer.fromstring</code></h3>
+<p class="signature"><code>buffer.fromstring(s): buffer</code></p>
+<p>Copies all bytes of s into a new buffer.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(buffer.len(buffer.fromstring(&quot;hi&quot;))) -- 2</code></pre></section>
+<section class="entry" id="buffer-tostring">
+<h3><a class="anchor" href="#buffer-tostring" aria-label="Link to buffer.tostring">#</a><code>buffer.tostring</code></h3>
+<p class="signature"><code>buffer.tostring(b): string</code></p>
+<p>Copies the entire buffer to a string.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(buffer.tostring(buffer.fromstring(&quot;hi&quot;))) -- hi</code></pre></section>
+<section class="entry" id="buffer-len">
+<h3><a class="anchor" href="#buffer-len" aria-label="Link to buffer.len">#</a><code>buffer.len</code></h3>
+<p class="signature"><code>buffer.len(b): number</code></p>
+<p>Returns the buffer length in bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(buffer.len(buffer.create(3))) -- 3</code></pre></section>
+<section class="entry" id="buffer-readstring">
+<h3><a class="anchor" href="#buffer-readstring" aria-label="Link to buffer.readstring">#</a><code>buffer.readstring</code></h3>
+<p class="signature"><code>buffer.readstring(b, offset, count): string</code></p>
+<p>Copies count bytes from byte offset into a string.</p>
+<p class="errors"><strong>Errors.</strong> Negative count or an out-of-bounds interval raises.</p><pre><code class="language-luau">print(buffer.readstring(buffer.fromstring(&quot;abc&quot;), 1, 2)) -- bc</code></pre></section>
+<section class="entry" id="buffer-writestring">
+<h3><a class="anchor" href="#buffer-writestring" aria-label="Link to buffer.writestring">#</a><code>buffer.writestring</code></h3>
+<p class="signature"><code>buffer.writestring(b, offset, s, count = #s): ()</code></p>
+<p>Copies the first count bytes of s into b at offset.</p>
+<p class="errors"><strong>Errors.</strong> A negative count, count exceeding the string length, or an out-of-bounds interval raises.</p><pre><code class="language-luau">local b = buffer.create(2)
+buffer.writestring(b, 0, &quot;abc&quot;, 2)
+print(buffer.tostring(b)) -- ab</code></pre></section>
+<section class="entry" id="buffer-copy">
+<h3><a class="anchor" href="#buffer-copy" aria-label="Link to buffer.copy">#</a><code>buffer.copy</code></h3>
+<p class="signature"><code>buffer.copy(target, targetOffset, source, sourceOffset = 0, count?): ()</code></p>
+<p>Copies bytes to target. Default count extends to the end of source. Supports overlapping ranges.</p>
+<p class="errors"><strong>Errors.</strong> Invalid offsets or lengths raise.</p><pre><code class="language-luau">local b = buffer.fromstring(&quot;abc&quot;)
+buffer.copy(b, 1, b, 0, 2)
+print(buffer.tostring(b)) -- aab</code></pre></section>
+<section class="entry" id="buffer-fill">
+<h3><a class="anchor" href="#buffer-fill" aria-label="Link to buffer.fill">#</a><code>buffer.fill</code></h3>
+<p class="signature"><code>buffer.fill(b, offset, value, count?): ()</code></p>
+<p>Fills count bytes with the low 8 bits of value. Default count extends to the end of b.</p>
+<p class="errors"><strong>Errors.</strong> Invalid offsets or lengths raise.</p><pre><code class="language-luau">local b = buffer.create(3)
+buffer.fill(b, 0, 65)
+print(buffer.tostring(b)) -- AAA</code></pre></section>
+<section class="entry" id="buffer-readbits">
+<h3><a class="anchor" href="#buffer-readbits" aria-label="Link to buffer.readbits">#</a><code>buffer.readbits</code></h3>
+<p class="signature"><code>buffer.readbits(b, bitOffset, bitCount): number</code></p>
+<p>Reads bitCount bits as an unsigned value, low bit first within each byte. Zero bits returns zero.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds ranges and counts outside 0–32 raise.</p><pre><code class="language-luau">print(buffer.readbits(buffer.fromstring(&quot;A&quot;), 6, 1)) -- 1</code></pre></section>
+<section class="entry" id="buffer-writebits">
+<h3><a class="anchor" href="#buffer-writebits" aria-label="Link to buffer.writebits">#</a><code>buffer.writebits</code></h3>
+<p class="signature"><code>buffer.writebits(b, bitOffset, bitCount, value): ()</code></p>
+<p>Stores the low bitCount bits of value without disturbing neighboring bits.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds ranges and counts outside 0–32 raise.</p><pre><code class="language-luau">local b = buffer.create(1)
+buffer.writebits(b, 2, 2, 3)
+print(buffer.readu8(b, 0)) -- 12</code></pre></section>
+<section class="entry" id="buffer-readinteger">
+<h3><a class="anchor" href="#buffer-readinteger" aria-label="Link to buffer.readinteger">#</a><code>buffer.readinteger</code></h3>
+<p class="signature"><code>buffer.readinteger(b, offset): integer</code></p>
+<p>Reads a signed 64-bit integer in little-endian byte order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readinteger(buffer.create(8), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writeinteger">
+<h3><a class="anchor" href="#buffer-writeinteger" aria-label="Link to buffer.writeinteger">#</a><code>buffer.writeinteger</code></h3>
+<p class="signature"><code>buffer.writeinteger(b, offset, value): ()</code></p>
+<p>Writes the 64-bit integer's bytes in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range or an invalid integer argument raises.</p><pre><code class="language-luau">local b = buffer.create(8)
+buffer.writeinteger(b, 0, integer.create(42))
+print(buffer.readinteger(b, 0)) -- 42</code></pre></section>
+<section class="entry" id="buffer-readi8">
+<h3><a class="anchor" href="#buffer-readi8" aria-label="Link to buffer.readi8">#</a><code>buffer.readi8</code></h3>
+<p class="signature"><code>buffer.readi8(b, offset): number</code></p>
+<p>Reads a signed 8-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readi8(buffer.create(1), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writei8">
+<h3><a class="anchor" href="#buffer-writei8" aria-label="Link to buffer.writei8">#</a><code>buffer.writei8</code></h3>
+<p class="signature"><code>buffer.writei8(b, offset, value): ()</code></p>
+<p>Writes a signed 8-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(1)
+buffer.writei8(b, 0, -7)
+print(buffer.readi8(b, 0)) -- -7</code></pre></section>
+<section class="entry" id="buffer-readu8">
+<h3><a class="anchor" href="#buffer-readu8" aria-label="Link to buffer.readu8">#</a><code>buffer.readu8</code></h3>
+<p class="signature"><code>buffer.readu8(b, offset): number</code></p>
+<p>Reads a unsigned 8-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readu8(buffer.create(1), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writeu8">
+<h3><a class="anchor" href="#buffer-writeu8" aria-label="Link to buffer.writeu8">#</a><code>buffer.writeu8</code></h3>
+<p class="signature"><code>buffer.writeu8(b, offset, value): ()</code></p>
+<p>Writes a unsigned 8-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(1)
+buffer.writeu8(b, 0, 7)
+print(buffer.readu8(b, 0)) -- 7</code></pre></section>
+<section class="entry" id="buffer-readi16">
+<h3><a class="anchor" href="#buffer-readi16" aria-label="Link to buffer.readi16">#</a><code>buffer.readi16</code></h3>
+<p class="signature"><code>buffer.readi16(b, offset): number</code></p>
+<p>Reads a signed 16-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readi16(buffer.create(2), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writei16">
+<h3><a class="anchor" href="#buffer-writei16" aria-label="Link to buffer.writei16">#</a><code>buffer.writei16</code></h3>
+<p class="signature"><code>buffer.writei16(b, offset, value): ()</code></p>
+<p>Writes a signed 16-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(2)
+buffer.writei16(b, 0, -7)
+print(buffer.readi16(b, 0)) -- -7</code></pre></section>
+<section class="entry" id="buffer-readu16">
+<h3><a class="anchor" href="#buffer-readu16" aria-label="Link to buffer.readu16">#</a><code>buffer.readu16</code></h3>
+<p class="signature"><code>buffer.readu16(b, offset): number</code></p>
+<p>Reads a unsigned 16-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readu16(buffer.create(2), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writeu16">
+<h3><a class="anchor" href="#buffer-writeu16" aria-label="Link to buffer.writeu16">#</a><code>buffer.writeu16</code></h3>
+<p class="signature"><code>buffer.writeu16(b, offset, value): ()</code></p>
+<p>Writes a unsigned 16-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(2)
+buffer.writeu16(b, 0, 7)
+print(buffer.readu16(b, 0)) -- 7</code></pre></section>
+<section class="entry" id="buffer-readi32">
+<h3><a class="anchor" href="#buffer-readi32" aria-label="Link to buffer.readi32">#</a><code>buffer.readi32</code></h3>
+<p class="signature"><code>buffer.readi32(b, offset): number</code></p>
+<p>Reads a signed 32-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readi32(buffer.create(4), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writei32">
+<h3><a class="anchor" href="#buffer-writei32" aria-label="Link to buffer.writei32">#</a><code>buffer.writei32</code></h3>
+<p class="signature"><code>buffer.writei32(b, offset, value): ()</code></p>
+<p>Writes a signed 32-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(4)
+buffer.writei32(b, 0, -7)
+print(buffer.readi32(b, 0)) -- -7</code></pre></section>
+<section class="entry" id="buffer-readu32">
+<h3><a class="anchor" href="#buffer-readu32" aria-label="Link to buffer.readu32">#</a><code>buffer.readu32</code></h3>
+<p class="signature"><code>buffer.readu32(b, offset): number</code></p>
+<p>Reads a unsigned 32-bit integer from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readu32(buffer.create(4), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writeu32">
+<h3><a class="anchor" href="#buffer-writeu32" aria-label="Link to buffer.writeu32">#</a><code>buffer.writeu32</code></h3>
+<p class="signature"><code>buffer.writeu32(b, offset, value): ()</code></p>
+<p>Writes a unsigned 32-bit integer at offset in little-endian order. Keeps the low bits for this width.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(4)
+buffer.writeu32(b, 0, 7)
+print(buffer.readu32(b, 0)) -- 7</code></pre></section>
+<section class="entry" id="buffer-readf32">
+<h3><a class="anchor" href="#buffer-readf32" aria-label="Link to buffer.readf32">#</a><code>buffer.readf32</code></h3>
+<p class="signature"><code>buffer.readf32(b, offset): number</code></p>
+<p>Reads a 32-bit float from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readf32(buffer.create(4), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writef32">
+<h3><a class="anchor" href="#buffer-writef32" aria-label="Link to buffer.writef32">#</a><code>buffer.writef32</code></h3>
+<p class="signature"><code>buffer.writef32(b, offset, value): ()</code></p>
+<p>Writes a 32-bit float at offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(4)
+buffer.writef32(b, 0, 1.5)
+print(buffer.readf32(b, 0)) -- 1.5</code></pre></section>
+<section class="entry" id="buffer-readf64">
+<h3><a class="anchor" href="#buffer-readf64" aria-label="Link to buffer.readf64">#</a><code>buffer.readf64</code></h3>
+<p class="signature"><code>buffer.readf64(b, offset): number</code></p>
+<p>Reads a 64-bit float from offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">print(buffer.readf64(buffer.create(8), 0)) -- 0</code></pre></section>
+<section class="entry" id="buffer-writef64">
+<h3><a class="anchor" href="#buffer-writef64" aria-label="Link to buffer.writef64">#</a><code>buffer.writef64</code></h3>
+<p class="signature"><code>buffer.writef64(b, offset, value): ()</code></p>
+<p>Writes a 64-bit float at offset in little-endian order.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-bounds byte range raises.</p><pre><code class="language-luau">local b = buffer.create(8)
+buffer.writef64(b, 0, 1.5)
+print(buffer.readf64(b, 0)) -- 1.5</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

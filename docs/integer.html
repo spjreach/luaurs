@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Exact signed 64-bit values and unsigned operations on their bit patterns.">
+<title>integer · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="integer">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html" aria-current="page">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Luau library</p>
+<h1>integer</h1>
+<p class="lead">Exact signed 64-bit values and unsigned operations on their bit patterns.</p></header>
+<p class="source">Implementation <code>lintlib.rs, laux.rs</code></p>
+<p>The <code>integer</code> table is installed by <code>luaL_openlibs</code>. Its operands are integer values except at conversion entry points. Use <code>integer.create</code> for exactly representable whole numbers and <code>integer.fromstring</code> for literals beyond floating-point precision. Bounds are <code>integer.minsigned</code> and <code>integer.maxsigned</code>.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="integer-create">
+<h3><a class="anchor" href="#integer-create" aria-label="Link to integer.create">#</a><code>integer.create</code></h3>
+<p class="signature"><code>integer.create(x): integer?</code></p>
+<p>Converts a finite whole number in the signed 64-bit range to integer. Returns nil for a fractional or out-of-range value.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.create(5)) -- 5</code></pre></section>
+<section class="entry" id="integer-fromstring">
+<h3><a class="anchor" href="#integer-fromstring" aria-label="Link to integer.fromstring">#</a><code>integer.fromstring</code></h3>
+<p class="signature"><code>integer.fromstring(s, base = 10): integer?</code></p>
+<p>Parses the string in base 2–36. Returns nil if parsing fails.</p>
+<p class="errors"><strong>Errors.</strong> Bases outside 2–36 raise.</p><pre><code class="language-luau">print(integer.fromstring(&quot;ff&quot;, 16)) -- 255</code></pre></section>
+<section class="entry" id="integer-tonumber">
+<h3><a class="anchor" href="#integer-tonumber" aria-label="Link to integer.tonumber">#</a><code>integer.tonumber</code></h3>
+<p class="signature"><code>integer.tonumber(x): number</code></p>
+<p>Converts the integer to a floating-point number, potentially losing precision.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.tonumber(integer.create(7))) -- 7</code></pre></section>
+<section class="entry" id="integer-neg">
+<h3><a class="anchor" href="#integer-neg" aria-label="Link to integer.neg">#</a><code>integer.neg</code></h3>
+<p class="signature"><code>integer.neg(x): integer</code></p>
+<p>Negates with 64-bit wraparound.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.neg(integer.create(7))) -- -7</code></pre></section>
+<section class="entry" id="integer-add">
+<h3><a class="anchor" href="#integer-add" aria-label="Link to integer.add">#</a><code>integer.add</code></h3>
+<p class="signature"><code>integer.add(a, b): integer</code></p>
+<p>Adds with 64-bit wraparound.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.add(integer.create(3), integer.create(4))) -- 7</code></pre></section>
+<section class="entry" id="integer-sub">
+<h3><a class="anchor" href="#integer-sub" aria-label="Link to integer.sub">#</a><code>integer.sub</code></h3>
+<p class="signature"><code>integer.sub(a, b): integer</code></p>
+<p>Subtracts b from a with 64-bit wraparound.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.sub(integer.create(7), integer.create(3))) -- 4</code></pre></section>
+<section class="entry" id="integer-mul">
+<h3><a class="anchor" href="#integer-mul" aria-label="Link to integer.mul">#</a><code>integer.mul</code></h3>
+<p class="signature"><code>integer.mul(a, b): integer</code></p>
+<p>Multiplies with 64-bit wraparound.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.mul(integer.create(3), integer.create(4))) -- 12</code></pre></section>
+<section class="entry" id="integer-div">
+<h3><a class="anchor" href="#integer-div" aria-label="Link to integer.div">#</a><code>integer.div</code></h3>
+<p class="signature"><code>integer.div(a, b): integer</code></p>
+<p>Performs signed division truncated toward zero.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero and minimum integer divided by -1 raise.</p><pre><code class="language-luau">print(integer.div(integer.create(-7), integer.create(2))) -- -3</code></pre></section>
+<section class="entry" id="integer-idiv">
+<h3><a class="anchor" href="#integer-idiv" aria-label="Link to integer.idiv">#</a><code>integer.idiv</code></h3>
+<p class="signature"><code>integer.idiv(a, b): integer</code></p>
+<p>Performs signed division rounded down.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero and minimum integer divided by -1 raise.</p><pre><code class="language-luau">print(integer.idiv(integer.create(-7), integer.create(2))) -- -4</code></pre></section>
+<section class="entry" id="integer-rem">
+<h3><a class="anchor" href="#integer-rem" aria-label="Link to integer.rem">#</a><code>integer.rem</code></h3>
+<p class="signature"><code>integer.rem(a, b): integer</code></p>
+<p>Returns the signed remainder for truncating division, taking the sign of a when nonzero.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero raises.</p><pre><code class="language-luau">print(integer.rem(integer.create(-7), integer.create(2))) -- -1</code></pre></section>
+<section class="entry" id="integer-mod">
+<h3><a class="anchor" href="#integer-mod" aria-label="Link to integer.mod">#</a><code>integer.mod</code></h3>
+<p class="signature"><code>integer.mod(a, b): integer</code></p>
+<p>Returns the remainder for flooring division, taking the sign of b when nonzero.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero raises.</p><pre><code class="language-luau">print(integer.mod(integer.create(-7), integer.create(2))) -- 1</code></pre></section>
+<section class="entry" id="integer-udiv">
+<h3><a class="anchor" href="#integer-udiv" aria-label="Link to integer.udiv">#</a><code>integer.udiv</code></h3>
+<p class="signature"><code>integer.udiv(a, b): integer</code></p>
+<p>Divides unsigned bit patterns and returns the quotient as an integer bit pattern.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero raises.</p><pre><code class="language-luau">print(integer.udiv(integer.create(7), integer.create(2))) -- 3</code></pre></section>
+<section class="entry" id="integer-urem">
+<h3><a class="anchor" href="#integer-urem" aria-label="Link to integer.urem">#</a><code>integer.urem</code></h3>
+<p class="signature"><code>integer.urem(a, b): integer</code></p>
+<p>Returns the unsigned remainder as an integer bit pattern.</p>
+<p class="errors"><strong>Errors.</strong> Division by zero raises.</p><pre><code class="language-luau">print(integer.urem(integer.create(7), integer.create(2))) -- 1</code></pre></section>
+<section class="entry" id="integer-min">
+<h3><a class="anchor" href="#integer-min" aria-label="Link to integer.min">#</a><code>integer.min</code></h3>
+<p class="signature"><code>integer.min(a, ...integers): integer</code></p>
+<p>Returns the smallest signed value.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.min(integer.create(7), integer.create(-2))) -- -2</code></pre></section>
+<section class="entry" id="integer-max">
+<h3><a class="anchor" href="#integer-max" aria-label="Link to integer.max">#</a><code>integer.max</code></h3>
+<p class="signature"><code>integer.max(a, ...integers): integer</code></p>
+<p>Returns the largest signed value.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.max(integer.create(7), integer.create(-2))) -- 7</code></pre></section>
+<section class="entry" id="integer-clamp">
+<h3><a class="anchor" href="#integer-clamp" aria-label="Link to integer.clamp">#</a><code>integer.clamp</code></h3>
+<p class="signature"><code>integer.clamp(x, min, max): integer</code></p>
+<p>Constrains x to the inclusive signed range.</p>
+<p class="errors"><strong>Errors.</strong> Reversed bounds raise.</p><pre><code class="language-luau">print(integer.clamp(integer.create(7), integer.create(0), integer.create(3))) -- 3</code></pre></section>
+<section class="entry" id="integer-band">
+<h3><a class="anchor" href="#integer-band" aria-label="Link to integer.band">#</a><code>integer.band</code></h3>
+<p class="signature"><code>integer.band(...integers): integer</code></p>
+<p>Bitwise AND. With no arguments returns all one bits.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.band(integer.create(7), integer.create(3))) -- 3</code></pre></section>
+<section class="entry" id="integer-bor">
+<h3><a class="anchor" href="#integer-bor" aria-label="Link to integer.bor">#</a><code>integer.bor</code></h3>
+<p class="signature"><code>integer.bor(...integers): integer</code></p>
+<p>Bitwise OR. With no arguments returns zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.bor(integer.create(1), integer.create(4))) -- 5</code></pre></section>
+<section class="entry" id="integer-bnot">
+<h3><a class="anchor" href="#integer-bnot" aria-label="Link to integer.bnot">#</a><code>integer.bnot</code></h3>
+<p class="signature"><code>integer.bnot(x): integer</code></p>
+<p>Bitwise complement.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.bnot(integer.create(0))) -- -1</code></pre></section>
+<section class="entry" id="integer-bxor">
+<h3><a class="anchor" href="#integer-bxor" aria-label="Link to integer.bxor">#</a><code>integer.bxor</code></h3>
+<p class="signature"><code>integer.bxor(...integers): integer</code></p>
+<p>Bitwise XOR. With no arguments returns zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.bxor(integer.create(7), integer.create(3))) -- 4</code></pre></section>
+<section class="entry" id="integer-btest">
+<h3><a class="anchor" href="#integer-btest" aria-label="Link to integer.btest">#</a><code>integer.btest</code></h3>
+<p class="signature"><code>integer.btest(...integers): boolean</code></p>
+<p>Tests whether the AND of all arguments is nonzero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.btest(integer.create(7), integer.create(3))) -- true</code></pre></section>
+<section class="entry" id="integer-lt">
+<h3><a class="anchor" href="#integer-lt" aria-label="Link to integer.lt">#</a><code>integer.lt</code></h3>
+<p class="signature"><code>integer.lt(a, b): boolean</code></p>
+<p>Signed less-than comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.lt(integer.create(-1), integer.create(1))) -- true</code></pre></section>
+<section class="entry" id="integer-le">
+<h3><a class="anchor" href="#integer-le" aria-label="Link to integer.le">#</a><code>integer.le</code></h3>
+<p class="signature"><code>integer.le(a, b): boolean</code></p>
+<p>Signed less-than-or-equal comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.le(integer.create(-1), integer.create(1))) -- true</code></pre></section>
+<section class="entry" id="integer-gt">
+<h3><a class="anchor" href="#integer-gt" aria-label="Link to integer.gt">#</a><code>integer.gt</code></h3>
+<p class="signature"><code>integer.gt(a, b): boolean</code></p>
+<p>Signed greater-than comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.gt(integer.create(-1), integer.create(1))) -- false</code></pre></section>
+<section class="entry" id="integer-ge">
+<h3><a class="anchor" href="#integer-ge" aria-label="Link to integer.ge">#</a><code>integer.ge</code></h3>
+<p class="signature"><code>integer.ge(a, b): boolean</code></p>
+<p>Signed greater-than-or-equal comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.ge(integer.create(-1), integer.create(1))) -- false</code></pre></section>
+<section class="entry" id="integer-ult">
+<h3><a class="anchor" href="#integer-ult" aria-label="Link to integer.ult">#</a><code>integer.ult</code></h3>
+<p class="signature"><code>integer.ult(a, b): boolean</code></p>
+<p>Unsigned less-than comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.ult(integer.create(-1), integer.create(1))) -- false</code></pre></section>
+<section class="entry" id="integer-ule">
+<h3><a class="anchor" href="#integer-ule" aria-label="Link to integer.ule">#</a><code>integer.ule</code></h3>
+<p class="signature"><code>integer.ule(a, b): boolean</code></p>
+<p>Unsigned less-than-or-equal comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.ule(integer.create(-1), integer.create(1))) -- false</code></pre></section>
+<section class="entry" id="integer-ugt">
+<h3><a class="anchor" href="#integer-ugt" aria-label="Link to integer.ugt">#</a><code>integer.ugt</code></h3>
+<p class="signature"><code>integer.ugt(a, b): boolean</code></p>
+<p>Unsigned greater-than comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.ugt(integer.create(-1), integer.create(1))) -- true</code></pre></section>
+<section class="entry" id="integer-uge">
+<h3><a class="anchor" href="#integer-uge" aria-label="Link to integer.uge">#</a><code>integer.uge</code></h3>
+<p class="signature"><code>integer.uge(a, b): boolean</code></p>
+<p>Unsigned greater-than-or-equal comparison.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.uge(integer.create(-1), integer.create(1))) -- true</code></pre></section>
+<section class="entry" id="integer-lshift">
+<h3><a class="anchor" href="#integer-lshift" aria-label="Link to integer.lshift">#</a><code>integer.lshift</code></h3>
+<p class="signature"><code>integer.lshift(x, shift): integer</code></p>
+<p>Logical left shift. Negative amounts go right. Absolute amounts of 64 or more yield zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.lshift(integer.create(3), integer.create(2))) -- 12</code></pre></section>
+<section class="entry" id="integer-rshift">
+<h3><a class="anchor" href="#integer-rshift" aria-label="Link to integer.rshift">#</a><code>integer.rshift</code></h3>
+<p class="signature"><code>integer.rshift(x, shift): integer</code></p>
+<p>Logical right shift. Negative amounts go left. Absolute amounts of 64 or more yield zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.rshift(integer.create(8), integer.create(2))) -- 2</code></pre></section>
+<section class="entry" id="integer-arshift">
+<h3><a class="anchor" href="#integer-arshift" aria-label="Link to integer.arshift">#</a><code>integer.arshift</code></h3>
+<p class="signature"><code>integer.arshift(x, shift): integer</code></p>
+<p>Sign-extending right shift. Negative amounts shift left. Very large right shifts return all sign bits.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.arshift(integer.create(-8), integer.create(2))) -- -2</code></pre></section>
+<section class="entry" id="integer-lrotate">
+<h3><a class="anchor" href="#integer-lrotate" aria-label="Link to integer.lrotate">#</a><code>integer.lrotate</code></h3>
+<p class="signature"><code>integer.lrotate(x, shift): integer</code></p>
+<p>Rotates left by shift modulo 64.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.lrotate(integer.create(3), integer.create(2))) -- 12</code></pre></section>
+<section class="entry" id="integer-rrotate">
+<h3><a class="anchor" href="#integer-rrotate" aria-label="Link to integer.rrotate">#</a><code>integer.rrotate</code></h3>
+<p class="signature"><code>integer.rrotate(x, shift): integer</code></p>
+<p>Rotates right by shift modulo 64.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.rrotate(integer.create(12), integer.create(2))) -- 3</code></pre></section>
+<section class="entry" id="integer-extract">
+<h3><a class="anchor" href="#integer-extract" aria-label="Link to integer.extract">#</a><code>integer.extract</code></h3>
+<p class="signature"><code>integer.extract(x, field, width = 1): integer</code></p>
+<p>Extracts width bits at the zero-based field.</p>
+<p class="errors"><strong>Errors.</strong> Negative fields, nonpositive widths, or ranges beyond bit 63 raise.</p><pre><code class="language-luau">print(integer.extract(integer.create(0x3c), integer.create(2), integer.create(3))) -- 7</code></pre></section>
+<section class="entry" id="integer-replace">
+<h3><a class="anchor" href="#integer-replace" aria-label="Link to integer.replace">#</a><code>integer.replace</code></h3>
+<p class="signature"><code>integer.replace(x, value, field, width = 1): integer</code></p>
+<p>Overwrites bits at the zero-based field with the low width bits of value.</p>
+<p class="errors"><strong>Errors.</strong> Negative fields, nonpositive widths, or ranges beyond bit 63 raise.</p><pre><code class="language-luau">print(integer.replace(integer.create(0), integer.create(3), integer.create(2), integer.create(2))) -- 12</code></pre></section>
+<section class="entry" id="integer-countrz">
+<h3><a class="anchor" href="#integer-countrz" aria-label="Link to integer.countrz">#</a><code>integer.countrz</code></h3>
+<p class="signature"><code>integer.countrz(x): integer</code></p>
+<p>Counts trailing zeros. With zero returns 64.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.countrz(integer.create(8))) -- 3</code></pre></section>
+<section class="entry" id="integer-countlz">
+<h3><a class="anchor" href="#integer-countlz" aria-label="Link to integer.countlz">#</a><code>integer.countlz</code></h3>
+<p class="signature"><code>integer.countlz(x): integer</code></p>
+<p>Counts leading zeros. With zero returns 64.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.countlz(integer.create(1))) -- 63</code></pre></section>
+<section class="entry" id="integer-bswap">
+<h3><a class="anchor" href="#integer-bswap" aria-label="Link to integer.bswap">#</a><code>integer.bswap</code></h3>
+<p class="signature"><code>integer.bswap(x): integer</code></p>
+<p>Reverses the eight bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(integer.bswap(integer.create(0))) -- 0</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

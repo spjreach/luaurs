@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Build luaurs, run scripts and choose Luau CLI options.">
+<title>Getting started · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="start">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html" aria-current="page">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>Getting started</h1>
+<p class="lead">Build luaurs, run scripts and choose Luau CLI options.</p></header>
+<h2 id="build">Build and run</h2>
+<p>Use Cargo from the workspace root. The VM uses Rust’s unstable <code>explicit_tail_calls</code> feature. The checked-in <code>.cargo/config.toml</code> enables <code>RUSTC_BOOTSTRAP</code> for repository builds. Downstream Rust projects should use nightly.</p><pre><code class="language-sh">CARGO_BUILD_JOBS=2 cargo build --release
+./target/release/luau script.luau
+./target/release/luau
+./target/release/luau-compile --text script.luau</code></pre><p>On Windows, use the executables with the <code>.exe</code> suffix. Run these commands in PowerShell.</p><pre><code class="language-sh">$env:CARGO_BUILD_JOBS = &quot;2&quot;
+cargo build --release
+.\target\release\luau.exe script.luau -a hello world</code></pre><p>Both native tiers are supported on x86-64 Windows and x86-64 Linux. Linux was tested with glibc under WSL. Other targets use interpretation. With no filenames, the CLI starts a REPL. Pass one or more filenames to run scripts.</p>
+<h2 id="cli">CLI flags</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th scope="col">Flag</th><th scope="col">Behavior</th></tr></thead>
+<tbody>
+<tr><td><code>-h, --help</code></td><td>Show help and exit.</td></tr>
+<tr><td><code>-i, --interactive</code></td><td>Open the REPL after running the last file.</td></tr>
+<tr><td><code>-O0, -O1, -O2</code></td><td>Set compiler optimization level. Default 1.</td></tr>
+<tr><td><code>-g0, -g1, -g2</code></td><td>Set compiler debug information level. Default 1.</td></tr>
+<tr><td><code>--codegen</code></td><td>Request native generation. Explicit requests fail on an unsupported configuration.</td></tr>
+<tr><td><code>--no-codegen</code></td><td>Disable default method compilation. Leave trace and codegen environment overrides unset for an interpreter-only run.</td></tr>
+<tr><td><code>--profile[=N]</code></td><td>Request sampling at N Hz. With no value the sampling rate is 10,000 Hz. Writes profile.out.</td></tr>
+<tr><td><code>--coverage</code></td><td>Collect coverage, including modules loaded with require, and write lcov to coverage.out.</td></tr>
+<tr><td><code>--fflags=name=value,...</code></td><td>Set comma-separated fast flags. Known flags reject invalid values. Unknown names are ignored for C++ CLI compatibility.</td></tr>
+<tr><td><code>--fflags-list</code></td><td>Print recognized fast-flag names, defaults and descriptions.</td></tr>
+<tr><td><code>--program-args, -a</code></td><td>Stop processing options and pass remaining arguments as ... in the scripts. Place files and options before it.</td></tr>
+<tr><td><code>--timetrace</code></td><td>The parser recognizes this flag. The current CLI reports that time trace support must be built in and exits.</td></tr>
+<tr><td><code>--counters, --jit-inliner, other --codegen-prefixed options</code></td><td>Accepted for compatibility with no effect.</td></tr>
+</tbody>
+</table></div>
+<h2 id="environment">Environment variables</h2>
+<p>The typed registry in <code>crates/luau-common/src/fflags.rs</code> reads environment aliases once. Explicit fast flags take precedence. Some boolean aliases check literal <code>1</code> or <code>0</code> while others check presence. To disable a presence switch, remove the variable.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th scope="col">Variable</th><th scope="col">Behavior</th></tr></thead>
+<tbody>
+<tr><td><code>LUAU_TRACE=1</code></td><td>Enable the experimental tracing JIT. The literal 0 disables it.</td></tr>
+<tr><td><code>LUAU_CODEGEN=0</code></td><td>Disable default method JIT startup in the CLI. With 1, explicitly request native compilation of chunks.</td></tr>
+<tr><td><code>LUAU_CODEGEN_EAGER=1</code></td><td>Compile nested functions eagerly.</td></tr>
+<tr><td><code>LUAU_TYPEINFO=0</code></td><td>Suppress bytecode type information.</td></tr>
+<tr><td><code>LUAU_TRACE_LOG=1 / 2</code></td><td>Log trace events. Level 2 also includes abort reasons. Level 0 disables logging.</td></tr>
+<tr><td><code>LUAU_TRACE_TIME=1</code></td><td>Report time spent building traces. This switch checks presence.</td></tr>
+<tr><td><code>LUAU_HARNESS=1</code></td><td>Run a single file through the conformance harness. Paths containing /conformance/ also trigger it.</td></tr>
+<tr><td><code>LUAU_BCOUT=path</code></td><td>Write compiled bytes to a file and skip executing that input.</td></tr>
+<tr><td><code>LUAU_BENCH_RUNS, LUAU_BENCH_ONLY</code></td><td>Expose the supplied values as Luau globals for the benchmark scripts.</td></tr>
+<tr><td><code>LUAU_PROFILE=path</code></td><td>Start the development sampling profiler on Windows. Distinct from --profile.</td></tr>
+</tbody>
+</table></div>
+<details>
+<summary>All registered environment aliases</summary>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th scope="col">Alias</th><th scope="col">Behavior</th></tr></thead>
+<tbody>
+<tr><td><code>LUAU_TRACE_HOTLOOP</code></td><td>Loop back-edge count required to start a trace (HOTLOOP, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE_MAXLEN</code></td><td>Maximum recorded IR instruction count (MAX_TRACE_LEN, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE_TICK</code></td><td>Threaded interpreter back-edge sampling interval (TRACE_TICK, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE_REGS</code></td><td>Register allocation limit for trace spill testing (TRACE_REGS, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE_LOG</code></td><td>Trace event log level (0 off, 1 events, 2 with abort reasons) (TRACE_LOG, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_OFF</code></td><td>Bitmask of method JIT code generation features to disable (CODEGEN_OFF, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_SHORTTRIP</code></td><td>Minimum remaining loop iterations for trace entry (TRACE_SHORTTRIP, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE</code></td><td>Enable the tracing JIT (TRACE, tuning)</td></tr>
+<tr><td><code>LUAU_TRACE_TIME</code></td><td>Report time spent building traces (TRACE_TIME, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_COUNT</code></td><td>Collect trace-entry and iteration counts (TRACE_COUNT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTHREADED</code></td><td>Skip enabling threaded interpreter back-edge hooks on VM entry (TRACE_NOTHREADED, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_THREADED</code></td><td>Force the threaded interpreter when tracing (TRACE_THREADED, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSINK</code></td><td>Disable trace allocation sinking (TRACE_NOSINK, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOREDUNDANT</code></td><td>Disable trace redundant load elimination (TRACE_NOREDUNDANT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOHOISTG</code></td><td>Disable trace guard hoisting (TRACE_NOHOISTG, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_EAGER</code></td><td>Compile all nested functions eagerly (CODEGEN_EAGER, tuning)</td></tr>
+<tr><td><code>LUAU_CODEGEN_NOLIVE</code></td><td>Disable method JIT liveness information (CODEGEN_NOLIVE, debug)</td></tr>
+<tr><td><code>LUAU_DBG_CARRY</code></td><td>Print method JIT register carry plans (DBG_CARRY, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_STATS</code></td><td>Print method JIT compilation statistics (CODEGEN_STATS, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN</code></td><td>Request native code for each chunk (CODEGEN, tuning)</td></tr>
+<tr><td><code>LUAU_CODEGEN</code></td><td>Force the interpreter at CLI startup (CODEGEN_DISABLED, tuning)</td></tr>
+<tr><td><code>LUAU_TYPEINFO</code></td><td>Suppress bytecode type information (TYPEINFO_DISABLED, debug)</td></tr>
+<tr><td><code>LUAU_COMPILE_TIME</code></td><td>Report bytecode compilation time (COMPILE_TIME, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_ADDR</code></td><td>Print native trace address ranges (TRACE_ADDR, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_BODYDBG</code></td><td>Print body re-entry diagnostics (TRACE_BODYDBG, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_BRSELECT</code></td><td>Use branches for selects (TRACE_BRSELECT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_CYCLES</code></td><td>Use cycle-based trace heuristics (TRACE_CYCLES, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_DUMP_RAW</code></td><td>Dump traces with raw recording identifiers (TRACE_DUMP_RAW, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_FBDBG</code></td><td>Print trace fallback diagnostics (TRACE_FBDBG, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_HOMES</code></td><td>Print register homes (TRACE_HOMES, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_INHDBG</code></td><td>Print register inheritance diagnostics (TRACE_INHDBG, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_METAMEM</code></td><td>Include metatable operations in trace memory analysis (TRACE_METAMEM, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOABC</code></td><td>Disable array bounds check elimination (TRACE_NOABC, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOAMISS</code></td><td>Disable array-miss specialization (TRACE_NOAMISS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOAREFFUSE</code></td><td>Disable array reference fusion (TRACE_NOAREFFUSE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOASSERT</code></td><td>Disable assert inlining (TRACE_NOASSERT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOAVX</code></td><td>Disable AVX code generation (TRACE_NOAVX, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOBODY</code></td><td>Disable body re-entry (TRACE_NOBODY, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOCHAIN</code></td><td>Disable side trace chaining (TRACE_NOCHAIN, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NODOWNREC</code></td><td>Disable down-recursion recording (TRACE_NODOWNREC, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOFASTRET</code></td><td>Disable fast trace returns (TRACE_NOFASTRET, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOHMISSHOIST</code></td><td>Disable hash-miss hoisting (TRACE_NOHMISSHOIST, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOHNEXTINLINE</code></td><td>Disable hash iteration inlining (TRACE_NOHNEXTINLINE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOHPAIRS</code></td><td>Disable recording hash iteration (TRACE_NOHPAIRS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOICTL</code></td><td>Disable integer loop control (TRACE_NOICTL, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOIFCONV</code></td><td>Disable if-conversion (TRACE_NOIFCONV, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINHERIT</code></td><td>Disable inherited register layouts (TRACE_NOINHERIT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINLINECACHE</code></td><td>Disable inline caches (TRACE_NOINLINECACHE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINLINELOOPS</code></td><td>Disallow loops in inlined calls (TRACE_NOINLINELOOPS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINNERFIRST</code></td><td>Disable recording inner loops first (TRACE_NOINNERFIRST, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINSERTINLINE</code></td><td>Disable table.insert inlining (TRACE_NOINSERTINLINE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOINTIND</code></td><td>Disable integer induction variables (TRACE_NOINTIND, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOKNOWN</code></td><td>Disable known-value tracking (TRACE_NOKNOWN, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOLASTITER</code></td><td>Disable last-iteration recording shortcuts (TRACE_NOLASTITER, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOLEAFTOSTRING</code></td><td>Disable tostring leaf calls (TRACE_NOLEAFTOSTRING, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOMEMKEYS</code></td><td>Disable keyed memory analysis (TRACE_NOMEMKEYS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOMODPHI</code></td><td>Disable modular phi narrowing (TRACE_NOMODPHI, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOPRUNE</code></td><td>Disable trace snapshot pruning (TRACE_NOPRUNE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NORANDOM</code></td><td>Disable math.random inlining (TRACE_NORANDOM, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NORECINLINE</code></td><td>Disable recursive call inlining (TRACE_NORECINLINE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOREGENTRY</code></td><td>Disable register entry (TRACE_NOREGENTRY, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSHAREDEXIT</code></td><td>Disable shared exit stubs (TRACE_NOSHAREDEXIT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_KEEPBUILTINS</code></td><td>Trace loops that call bit32/integer/buffer/vector builtins (as calls) instead of leaving them to the method JIT (TRACE_KEEPBUILTINS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_GCEXIT</code></td><td>Stress: traces that allocate take their GC exit at every back edge (TRACE_GCEXIT, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSIDE</code></td><td>Disable side tracing (TRACE_NOSIDE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSTRBYTE</code></td><td>Disable string.byte inlining (TRACE_NOSTRBYTE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSTRGET</code></td><td>Disable string key lookup specialization (TRACE_NOSTRGET, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSTRMAP</code></td><td>Disable string mapping specialization (TRACE_NOSTRMAP, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOSTRSUB</code></td><td>Disable string.sub inlining (TRACE_NOSTRSUB, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTAGELIDE</code></td><td>Disable tag elision (TRACE_NOTAGELIDE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTAGRUN</code></td><td>Disable tag-run restoration (TRACE_NOTAGRUN, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTAKEOVER</code></td><td>Disable side trace takeover (TRACE_NOTAKEOVER, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTLENFAST</code></td><td>Disable the table length fast path (TRACE_NOTLENFAST, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_NOTOSTR</code></td><td>Disable numeric tostring inlining (TRACE_NOTOSTR, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_PASSTIME</code></td><td>Report optimizer pass timing (TRACE_PASSTIME, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_PRUNESINK</code></td><td>Allow snapshot pruning for traces with sunk allocations (TRACE_PRUNESINK, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_ROUNDS</code></td><td>Report optimizer rounds (TRACE_ROUNDS, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_SIDES64</code></td><td>Use the reduced side trace cap (TRACE_SIDES64, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_STACKCHK</code></td><td>Force stack checks (TRACE_STACKCHK, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_STORMDBG</code></td><td>Print exit storm diagnostics (TRACE_STORMDBG, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_VALIDATE</code></td><td>Validate IR after optimizer passes (TRACE_VALIDATE, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_DUMP</code></td><td>Directory for trace IR dumps (TRACE_DUMP, debug)</td></tr>
+<tr><td><code>LUAU_TRACE_ASM</code></td><td>Directory for trace machine code dumps (TRACE_ASM, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_DUMP</code></td><td>File for the method JIT listing (CODEGEN_DUMP, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_BIN</code></td><td>Directory for method JIT machine code dumps (CODEGEN_BIN, debug)</td></tr>
+<tr><td><code>LUAU_CODEGEN_RANGE</code></td><td>Compile only methods in the specified lo:hi sequence range (CODEGEN_RANGE, debug)</td></tr>
+</tbody>
+</table></div>
+</details>
+<p>Use the <a href="jit.html#diagnostics">JIT diagnostics</a> when investigating trace behavior.</p>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Encode and inspect UTF-8 while keeping positions in bytes.">
+<title>utf8 · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="utf8">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html" aria-current="page">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>utf8</h1>
+<p class="lead">Encode and inspect UTF-8 while keeping positions in bytes.</p></header>
+<p class="source">Implementation <code>lutf8lib.rs</code></p>
+<p><code>utf8.charpattern</code> is the registered pattern for a leading UTF-8 byte followed by continuation bytes. It is available as a string constant.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="utf8-char">
+<h3><a class="anchor" href="#utf8-char" aria-label="Link to utf8.char">#</a><code>utf8.char</code></h3>
+<p class="signature"><code>utf8.char(...codepoints): string</code></p>
+<p>Encodes code points as UTF-8 in argument order.</p>
+<p class="errors"><strong>Errors.</strong> Code points outside 0–0x10FFFF raise.</p><pre><code class="language-luau">print(utf8.char(65, 66)) -- AB</code></pre></section>
+<section class="entry" id="utf8-codepoint">
+<h3><a class="anchor" href="#utf8-codepoint" aria-label="Link to utf8.codepoint">#</a><code>utf8.codepoint</code></h3>
+<p class="signature"><code>utf8.codepoint(s, first = 1, last = first): ...number</code></p>
+<p>Decodes code points starting within the inclusive byte range. Negative indices count from the end.</p>
+<p class="errors"><strong>Errors.</strong> Invalid offsets, malformed encodings and oversized result ranges raise.</p><pre><code class="language-luau">print(utf8.codepoint(&quot;AB&quot;, 1, 2)) -- 65, 66</code></pre></section>
+<section class="entry" id="utf8-codes">
+<h3><a class="anchor" href="#utf8-codes" aria-label="Link to utf8.codes">#</a><code>utf8.codes</code></h3>
+<p class="signature"><code>utf8.codes(s): (iterator, string, number)</code></p>
+<p>Returns an iterator triple for byte positions and decoded code points, starting at byte index 1.</p>
+<p class="errors"><strong>Errors.</strong> Malformed encodings can raise during iteration.</p><pre><code class="language-luau">for pos, cp in utf8.codes(&quot;A&quot;) do print(pos, cp) end -- 1, 65</code></pre></section>
+<section class="entry" id="utf8-len">
+<h3><a class="anchor" href="#utf8-len" aria-label="Link to utf8.len">#</a><code>utf8.len</code></h3>
+<p class="signature"><code>utf8.len(s, first = 1, last = -1): number or (nil, number)</code></p>
+<p>Counts encoded code points in the selected byte range. Invalid UTF-8 returns nil and the offending byte's index.</p>
+<p class="errors"><strong>Errors.</strong> Out-of-range endpoints raise.</p><pre><code class="language-luau">print(utf8.len(&quot;A&quot; .. utf8.char(233))) -- 2</code></pre></section>
+<section class="entry" id="utf8-offset">
+<h3><a class="anchor" href="#utf8-offset" aria-label="Link to utf8.offset">#</a><code>utf8.offset</code></h3>
+<p class="signature"><code>utf8.offset(s, n, init?): number?</code></p>
+<p>Returns the byte position of the nth character relative to init. Default init is 1 for nonnegative n and #s + 1 for negative n. With n = 0, returns the start of the character containing init. Returns nil if the requested offset is unreachable.</p>
+<p class="errors"><strong>Errors.</strong> Invalid init, or an initial continuation byte with nonzero n, raises.</p><pre><code class="language-luau">print(utf8.offset(&quot;A&quot; .. utf8.char(233) .. &quot;B&quot;, 3)) -- 4</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Run the default method JIT or opt into hot-path tracing.">
+<title>JIT guide · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="jit">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html" aria-current="page">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>JIT guide</h1>
+<p class="lead">Run the default method JIT or opt into hot-path tracing.</p></header>
+<p class="source">Implementation <code>luau/src/main.rs, codegen/, jit/lualib.rs, jit/state.rs, luau-common/src/fflags.rs</code></p>
+<h2 id="method">Method JIT</h2>
+<p>The CLI and Rust embedding API enable method compilation by default where supported. The backend translates bytecode to x86-64 native code. Top-level chunks are prepared as they are loaded and nested functions are compiled lazily unless eager compilation is selected. In the CLI, use <code>--no-codegen</code> to compare against VM interpretation with tracing left off.</p>
+<h2 id="tracing">Tracing JIT</h2>
+<p>The tracing JIT is experimental and opt-in. To enable it at startup, set <code>LUAU_TRACE=1</code> in the environment or use <code>--fflags=TRACE=true</code>. It records hot paths, including loops and some recursive functions, optimizes the recorded IR and compiles it to native code. Guards check the assumptions made during recording. A guard exit reconstructs VM state for fallback, and frequently taken exits can become side traces.</p><pre><code class="language-sh">LUAU_TRACE=1 ./target/release/luau script.luau</code></pre><pre><code class="language-sh">$env:LUAU_TRACE = &quot;1&quot;
+.\target\release\luau.exe script.luau</code></pre><p>Use the default method JIT for routine runs. Try tracing on loop-heavy workloads and check outputs as well as timings. The full run in <code>TODO.md</code> measured a geometric mean of 0.70× method-JIT time across 188 rows, with slower rows and known correctness failures. Both JITs target x86-64 Windows and Linux.</p>
+<h2 id="diagnostics">Diagnostics</h2>
+<p>Use <code>LUAU_TRACE_LOG=1</code> for events or <code>=2</code> for abort reasons as well. Dump flags take paths; the other diagnostics below can be enabled with <code>=1</code>. See <a href="start.html#environment">environment variables</a> for startup settings.</p>
+<ul>
+<li><code>LUAU_TRACE_LOG</code> · Trace event log level (0 off, 1 events, 2 with abort reasons)</li>
+<li><code>LUAU_TRACE_TIME</code> · Report time spent building traces</li>
+<li><code>LUAU_TRACE_ADDR</code> · Print native trace address ranges</li>
+<li><code>LUAU_TRACE_DUMP</code> · Directory for trace IR dumps</li>
+<li><code>LUAU_TRACE_ASM</code> · Directory for trace machine code dumps</li>
+<li><code>LUAU_TRACE_COUNT</code> · Collect trace-entry and iteration counts</li>
+<li><code>LUAU_TRACE_NOSIDE</code> · Disable side tracing</li>
+<li><code>LUAU_TRACE_GCEXIT</code> · Stress: traces that allocate take their GC exit at every back edge</li>
+<li><code>LUAU_TRACE_VALIDATE</code> · Validate IR after optimizer passes</li>
+<li><code>LUAU_CODEGEN_STATS</code> · Print method JIT compilation statistics</li>
+<li><code>LUAU_CODEGEN_DUMP</code> · File for the method JIT listing</li>
+<li><code>LUAU_CODEGEN_BIN</code> · Directory for method JIT machine code dumps</li>
+<li><code>LUAU_DBG_CARRY</code> · Print method JIT register carry plans</li>
+</ul>
+<h2 id="controls">Script controls</h2>
+<p><code>luaurs_jit</code> is a luaurs extension installed through <code>luaL_openextlibs</code>. Its functions control the tracing tier.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="luaurs-jit-on">
+<h3><a class="anchor" href="#luaurs-jit-on" aria-label="Link to luaurs_jit.on">#</a><code>luaurs_jit.on</code></h3>
+<p class="signature"><code>luaurs_jit.on(): boolean</code></p>
+<p>Enables tracing via the runtime override and returns true. A supported execution path is still required to compile traces.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(luaurs_jit.on()) -- true</code></pre></section>
+<section class="entry" id="luaurs-jit-off">
+<h3><a class="anchor" href="#luaurs-jit-off" aria-label="Link to luaurs_jit.off">#</a><code>luaurs_jit.off</code></h3>
+<p class="signature"><code>luaurs_jit.off(): boolean</code></p>
+<p>Disables tracing via the runtime override and returns false.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(luaurs_jit.off()) -- false</code></pre></section>
+<section class="entry" id="luaurs-jit-status">
+<h3><a class="anchor" href="#luaurs-jit-status" aria-label="Link to luaurs_jit.status">#</a><code>luaurs_jit.status</code></h3>
+<p class="signature"><code>luaurs_jit.status(): (boolean, integer, integer)</code></p>
+<p>Returns enabled state, the number of entries in the compiled root-trace table, and the number of currently tracked abort entries.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">luaurs_jit.off()
+luaurs_jit.flush()
+print(luaurs_jit.status()) -- false, 0, 0</code></pre></section>
+<section class="entry" id="luaurs-jit-flush">
+<h3><a class="anchor" href="#luaurs-jit-flush" aria-label="Link to luaurs_jit.flush">#</a><code>luaurs_jit.flush</code></h3>
+<p class="signature"><code>luaurs_jit.flush(): ()</code></p>
+<p>Discards compiled traces and clears hot-loop counters and abort diagnostics. Leaves the enabled setting as it was.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(select(&quot;#&quot;, luaurs_jit.flush())) -- 0</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Core functions exposed by the VM plus the additional globals installed by the CLI.">
+<title>Base globals · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="base">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html" aria-current="page">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>Base globals</h1>
+<p class="lead">Core functions exposed by the VM plus the additional globals installed by the CLI.</p></header>
+<p class="source">Implementation <code>lbaselib.rs, ltablib.rs, luau/src/main.rs, luau-require/src/lib.rs</code></p>
+<p><code>_VERSION</code> is <code>"Luau"</code>. <code>_G</code> points to the library state’s global table. In the CLI each script gets its own sandboxed environment with read-through access to the shared globals.</p>
+<p>The <code>require</code> example uses <a href="examples/module.luau"><code>examples/module.luau</code></a>, with <code>return 42</code>, relative to a script saved beside <code>base.html</code>.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="assert">
+<h3><a class="anchor" href="#assert" aria-label="Link to assert">#</a><code>assert</code></h3>
+<p class="signature"><code>assert(condition, message?, ...): ...</code></p>
+<p>Returns all arguments if condition is truthy. Only false and nil are falsey.</p>
+<p class="errors"><strong>Errors.</strong> A falsey condition raises message, defaulting to &quot;assertion failed!&quot;.</p><pre><code class="language-luau">print(assert(true, &quot;ready&quot;)) -- true, ready</code></pre></section>
+<section class="entry" id="error">
+<h3><a class="anchor" href="#error" aria-label="Link to error">#</a><code>error</code></h3>
+<p class="signature"><code>error(value, level = 1): never</code></p>
+<p>Raises value. For a string-like value and positive stack level, prepends the selected source location. Use level 0 to keep the value unchanged.</p>
+<p class="errors"><strong>Errors.</strong> Always raises.</p><pre><code class="language-luau">local ok, message = pcall(function() error(&quot;stop&quot;, 0) end)
+print(ok, message) -- false, stop</code></pre></section>
+<section class="entry" id="gcinfo">
+<h3><a class="anchor" href="#gcinfo" aria-label="Link to gcinfo">#</a><code>gcinfo</code></h3>
+<p class="signature"><code>gcinfo(): number</code></p>
+<p>Returns the VM's current tracked allocation count in kilobytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(gcinfo() &gt;= 0) -- true</code></pre></section>
+<section class="entry" id="getfenv">
+<h3><a class="anchor" href="#getfenv" aria-label="Link to getfenv">#</a><code>getfenv</code></h3>
+<p class="signature"><code>getfenv(fnOrLevel = 1): table</code></p>
+<p>Gets a function environment. A number selects a non-negative stack level. A native function uses the current globals. Marks the returned environment unsafe for safe-environment optimizations.</p>
+<p class="errors"><strong>Errors.</strong> Invalid stack levels and unavailable tail-call frames raise.</p><pre><code class="language-luau">print(type(getfenv())) -- table</code></pre></section>
+<section class="entry" id="getmetatable">
+<h3><a class="anchor" href="#getmetatable" aria-label="Link to getmetatable">#</a><code>getmetatable</code></h3>
+<p class="signature"><code>getmetatable(value): any</code></p>
+<p>Returns the metatable, its __metatable protection value if present, or nil.</p>
+<p class="errors"><strong>Errors.</strong> Requires a value.</p><pre><code class="language-luau">print(getmetatable(setmetatable({}, {__metatable = &quot;locked&quot;}))) -- locked</code></pre></section>
+<section class="entry" id="next">
+<h3><a class="anchor" href="#next" aria-label="Link to next">#</a><code>next</code></h3>
+<p class="signature"><code>next(t, key? = nil): (any, any)?</code></p>
+<p>Starts at nil or continues after key. Returns the next key and value, or nil at the end. Order is unspecified.</p>
+<p class="errors"><strong>Errors.</strong> An invalid continuation key can raise.</p><pre><code class="language-luau">local k, v = next({x = 3})
+print(k, v) -- x, 3</code></pre></section>
+<section class="entry" id="newproxy">
+<h3><a class="anchor" href="#newproxy" aria-label="Link to newproxy">#</a><code>newproxy</code></h3>
+<p class="signature"><code>newproxy(withMetatable? = false): userdata</code></p>
+<p>Creates zero-sized userdata. Pass true to attach a fresh metatable.</p>
+<p class="errors"><strong>Errors.</strong> The optional argument must be nil or boolean.</p><pre><code class="language-luau">print(type(newproxy(true))) -- userdata</code></pre></section>
+<section class="entry" id="print">
+<h3><a class="anchor" href="#print" aria-label="Link to print">#</a><code>print</code></h3>
+<p class="signature"><code>print(...): ()</code></p>
+<p>Converts arguments to strings, writes them separated by tabs, and adds a newline.</p>
+<p class="errors"><strong>Errors.</strong> Conversion can raise, including through __tostring.</p><pre><code class="language-luau">print(&quot;hello&quot;, 42) -- hello, 42</code></pre></section>
+<section class="entry" id="rawequal">
+<h3><a class="anchor" href="#rawequal" aria-label="Link to rawequal">#</a><code>rawequal</code></h3>
+<p class="signature"><code>rawequal(a, b): boolean</code></p>
+<p>Compares two values without invoking __eq.</p>
+<p class="errors"><strong>Errors.</strong> Requires both values.</p><pre><code class="language-luau">print(rawequal({}, {})) -- false</code></pre></section>
+<section class="entry" id="rawget">
+<h3><a class="anchor" href="#rawget" aria-label="Link to rawget">#</a><code>rawget</code></h3>
+<p class="signature"><code>rawget(t, key): any</code></p>
+<p>Looks up key in table t directly, skipping __index. An absent key returns nil.</p>
+<p class="errors"><strong>Errors.</strong> Requires a table and a key argument.</p><pre><code class="language-luau">print(rawget({x = 3}, &quot;x&quot;)) -- 3</code></pre></section>
+<section class="entry" id="rawset">
+<h3><a class="anchor" href="#rawset" aria-label="Link to rawset">#</a><code>rawset</code></h3>
+<p class="signature"><code>rawset(t, key, value): table</code></p>
+<p>Writes directly without __newindex and returns t. A nil value removes the key.</p>
+<p class="errors"><strong>Errors.</strong> Invalid keys and readonly writes raise.</p><pre><code class="language-luau">print(rawset({}, &quot;x&quot;, 5).x) -- 5</code></pre></section>
+<section class="entry" id="rawlen">
+<h3><a class="anchor" href="#rawlen" aria-label="Link to rawlen">#</a><code>rawlen</code></h3>
+<p class="signature"><code>rawlen(tOrString): number</code></p>
+<p>Returns the raw array boundary for a table or byte length for a string.</p>
+<p class="errors"><strong>Errors.</strong> Other types raise.</p><pre><code class="language-luau">print(rawlen(&quot;abc&quot;)) -- 3</code></pre></section>
+<section class="entry" id="select">
+<h3><a class="anchor" href="#select" aria-label="Link to select">#</a><code>select</code></h3>
+<p class="signature"><code>select(indexOrHash, ...): ...</code></p>
+<p>With &quot;#&quot;, returns the argument count including nils. An index returns the suffix. Negative indices count back from the end. Indices beyond the end yield no values.</p>
+<p class="errors"><strong>Errors.</strong> Zero and negative indices before the start raise.</p><pre><code class="language-luau">print(select(&quot;#&quot;, 1, nil), select(-1, 2, 3)) -- 2, 3</code></pre></section>
+<section class="entry" id="setfenv">
+<h3><a class="anchor" href="#setfenv" aria-label="Link to setfenv">#</a><code>setfenv</code></h3>
+<p class="signature"><code>setfenv(fnOrLevel, environment): function?</code></p>
+<p>Changes a function's environment and returns that function. Level 0 changes the current thread environment and returns no values.</p>
+<p class="errors"><strong>Errors.</strong> Native functions and invalid or unavailable stack frames raise.</p><pre><code class="language-luau">local f = function() return answer end
+setfenv(f, {answer = 42})
+print(f()) -- 42</code></pre></section>
+<section class="entry" id="setmetatable">
+<h3><a class="anchor" href="#setmetatable" aria-label="Link to setmetatable">#</a><code>setmetatable</code></h3>
+<p class="signature"><code>setmetatable(t, metatableOrNil): table</code></p>
+<p>Sets or clears a table metatable and returns t.</p>
+<p class="errors"><strong>Errors.</strong> Readonly and protected tables reject changes.</p><pre><code class="language-luau">print(setmetatable({}, {__index = {x = 7}}).x) -- 7</code></pre></section>
+<section class="entry" id="tonumber">
+<h3><a class="anchor" href="#tonumber" aria-label="Link to tonumber">#</a><code>tonumber</code></h3>
+<p class="signature"><code>tonumber(value, base = 10): number?</code></p>
+<p>Converts using normal Luau numeric conversion at base 10. For another base, parses a string in base 2–36. Returns nil if parsing fails.</p>
+<p class="errors"><strong>Errors.</strong> Invalid base, missing value, or non-string-convertible input with a nondecimal base raises.</p><pre><code class="language-luau">print(tonumber(&quot;ff&quot;, 16), tonumber(&quot;no&quot;)) -- 255, nil</code></pre></section>
+<section class="entry" id="tostring">
+<h3><a class="anchor" href="#tostring" aria-label="Link to tostring">#</a><code>tostring</code></h3>
+<p class="signature"><code>tostring(value): string</code></p>
+<p>Converts a value to its string representation and respects __tostring.</p>
+<p class="errors"><strong>Errors.</strong> The metamethod may raise or return an invalid result.</p><pre><code class="language-luau">print(tostring(false)) -- false</code></pre></section>
+<section class="entry" id="type">
+<h3><a class="anchor" href="#type" aria-label="Link to type">#</a><code>type</code></h3>
+<p class="signature"><code>type(value): string</code></p>
+<p>Returns the VM type name.</p>
+<p class="errors"><strong>Errors.</strong> Missing value raises.</p><pre><code class="language-luau">print(type({})) -- table</code></pre></section>
+<section class="entry" id="typeof">
+<h3><a class="anchor" href="#typeof" aria-label="Link to typeof">#</a><code>typeof</code></h3>
+<p class="signature"><code>typeof(value): string</code></p>
+<p>Returns the Luau type name, including supported host-defined names.</p>
+<p class="errors"><strong>Errors.</strong> Missing value raises.</p><pre><code class="language-luau">print(typeof(vector.create(1, 2, 3))) -- vector</code></pre></section>
+<section class="entry" id="ipairs">
+<h3><a class="anchor" href="#ipairs" aria-label="Link to ipairs">#</a><code>ipairs</code></h3>
+<p class="signature"><code>ipairs(t): (iterator, table, number)</code></p>
+<p>Returns the array iterator, t, and 0. Visits consecutive raw integer keys from 1 until the first nil.</p>
+<p class="errors"><strong>Errors.</strong> Requires a table.</p><pre><code class="language-luau">for i, v in ipairs({&quot;a&quot;}) do print(i, v) end -- 1, a</code></pre></section>
+<section class="entry" id="pairs">
+<h3><a class="anchor" href="#pairs" aria-label="Link to pairs">#</a><code>pairs</code></h3>
+<p class="signature"><code>pairs(t): (iterator, table, nil)</code></p>
+<p>Returns the built-in next iterator, t, and nil. Visits table entries in unspecified order.</p>
+<p class="errors"><strong>Errors.</strong> Requires a table.</p><pre><code class="language-luau">for k, v in pairs({a = 1}) do print(k, v) end -- a, 1</code></pre></section>
+<section class="entry" id="pcall">
+<h3><a class="anchor" href="#pcall" aria-label="Link to pcall">#</a><code>pcall</code></h3>
+<p class="signature"><code>pcall(fn, ...): (boolean, ...)</code></p>
+<p>Calls fn with arguments under protection. Returns true followed by results, or false followed by the error value.</p>
+<p class="errors"><strong>Errors.</strong> Call failures become false plus an error. The callable argument is required.</p><pre><code class="language-luau">print(pcall(function(x) return x * 2 end, 3)) -- true, 6</code></pre></section>
+<section class="entry" id="xpcall">
+<h3><a class="anchor" href="#xpcall" aria-label="Link to xpcall">#</a><code>xpcall</code></h3>
+<p class="signature"><code>xpcall(fn, handler, ...): (boolean, ...)</code></p>
+<p>Like pcall, but transforms the error with handler. Returns true and all results or false and the handler's result.</p>
+<p class="errors"><strong>Errors.</strong> Requires a function as handler.</p><pre><code class="language-luau">local ok, message = xpcall(function() error(&quot;oops&quot;, 0) end, string.upper)
+print(ok, message) -- false, OOPS</code></pre></section>
+<section class="entry" id="unpack">
+<h3><a class="anchor" href="#unpack" aria-label="Link to unpack">#</a><code>unpack</code></h3>
+<p class="signature"><code>unpack(t, first = 1, last = #t): ...</code></p>
+<p>Global alias for table.unpack. Returns each array slot in the selected inclusive range.</p>
+<p class="errors"><strong>Errors.</strong> Too many results or invalid argument types raise.</p><pre><code class="language-luau">print(unpack({4, 5})) -- 4, 5</code></pre></section>
+<section class="entry" id="loadstring">
+<h3><a class="anchor" href="#loadstring" aria-label="Link to loadstring">#</a><code>loadstring</code></h3>
+<p class="signature"><code>loadstring(source, chunkName?): function or (nil, string)</code></p>
+<p>CLI global that compiles source text. The optional name appears in diagnostics. On compile or load failure returns nil and the diagnostic.</p>
+<p class="errors"><strong>Errors.</strong> Invalid argument types raise.</p><pre><code class="language-luau">local f = assert(loadstring(&quot;return 6 * 7&quot;, &quot;demo&quot;))
+print(f()) -- 42</code></pre></section>
+<section class="entry" id="collectgarbage">
+<h3><a class="anchor" href="#collectgarbage" aria-label="Link to collectgarbage">#</a><code>collectgarbage</code></h3>
+<p class="signature"><code>collectgarbage(option = &quot;collect&quot;): number?</code></p>
+<p>CLI global. &quot;count&quot; returns allocated kilobytes. &quot;collect&quot; runs a full collection and returns nothing.</p>
+<p class="errors"><strong>Errors.</strong> Other options raise.</p><pre><code class="language-luau">print(collectgarbage(&quot;count&quot;) &gt;= 0) -- true</code></pre></section>
+<section class="entry" id="require">
+<h3><a class="anchor" href="#require" aria-label="Link to require">#</a><code>require</code></h3>
+<p class="signature"><code>require(path): any</code></p>
+<p>CLI loader for relative or aliased modules. Resolves from the caller, executes the module, and caches its single returned value.</p>
+<p class="errors"><strong>Errors.</strong> Invalid context, unresolved paths, module failure, yielding, or a result count other than one raises.</p><pre><code class="language-luau">print((require(&quot;./examples/module&quot;))) -- 42</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

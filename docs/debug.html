@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Inspect call frames and use luaurs extensions to inspect or change VM state.">
+<title>debug · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="debug">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html" aria-current="page">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>debug</h1>
+<p class="lead">Inspect call frames and use luaurs extensions to inspect or change VM state.</p></header>
+<p class="source">Implementation <code>ldblib.rs</code></p>
+<p>The luaurs extensions on this page are installed by the runtime’s <code>luaL_openlibs</code>. For the local-slot examples, run with <code>--no-codegen -O0 -g2</code> so the interpreter has active local-variable metadata.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="debug-info">
+<h3><a class="anchor" href="#debug-info" aria-label="Link to debug.info">#</a><code>debug.info</code></h3>
+<p class="signature"><code>debug.info(fn, options) or debug.info(thread?, level, options): ...</code></p>
+<p>Returns fields in the order requested by options. s gives source, l line, n name, f function, and a gives the declared argument count and a variadic boolean. An unavailable frame yields no values.</p>
+<p class="errors"><strong>Errors.</strong> Invalid selectors, repeated options and negative levels raise.</p><pre><code class="language-luau">local f = function(a, b, ...) end
+print(debug.info(f, &quot;a&quot;)) -- 2, true</code></pre></section>
+<section class="entry" id="debug-traceback">
+<h3><a class="anchor" href="#debug-traceback" aria-label="Link to debug.traceback">#</a><code>debug.traceback</code></h3>
+<p class="signature"><code>debug.traceback(thread?, message?, level?): string</code></p>
+<p>Builds a stack trace, optionally prefixed with message. level defaults to 1 for the current thread and 0 for another thread.</p>
+<p class="errors"><strong>Errors.</strong> Negative levels raise.</p><pre><code class="language-luau">print(string.find(debug.traceback(&quot;hello&quot;), &quot;hello&quot;, 1, true) == 1) -- true</code></pre></section>
+<section class="entry" id="debug-getupvalue">
+<h3><a class="anchor" href="#debug-getupvalue" aria-label="Link to debug.getupvalue">#</a><code>debug.getupvalue</code></h3>
+<p class="signature"><code>debug.getupvalue(fn, index): (string, any)?</code></p>
+<p>luaurs extension. Returns the name and value of an upvalue at a 1-based index. An absent upvalue returns no values.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local x = 7
+local f = function() return x end
+x += 1
+local _, value = debug.getupvalue(f, 1)
+print(value) -- 8</code></pre></section>
+<section class="entry" id="debug-setupvalue">
+<h3><a class="anchor" href="#debug-setupvalue" aria-label="Link to debug.setupvalue">#</a><code>debug.setupvalue</code></h3>
+<p class="signature"><code>debug.setupvalue(fn, index, value): string?</code></p>
+<p>luaurs extension. Replaces an upvalue and returns its name. An absent upvalue gives no results.</p>
+<p class="errors"><strong>Errors.</strong> Requires a function and a value argument.</p><pre><code class="language-luau">local x = 7
+local f = function() return x end
+x += 1
+debug.setupvalue(f, 1, 42)
+print(f()) -- 42</code></pre></section>
+<section class="entry" id="debug-getlocal">
+<h3><a class="anchor" href="#debug-getlocal" aria-label="Link to debug.getlocal">#</a><code>debug.getlocal</code></h3>
+<p class="signature"><code>debug.getlocal(thread?, level, index): (string, any) or nil</code></p>
+<p>luaurs extension. Returns the name and value of an active interpreter local slot, or nil when unavailable. In the current thread level 1 is the caller.</p>
+<p class="errors"><strong>Errors.</strong> Negative levels raise.</p><pre><code class="language-luau">local x = 7
+local _, value = debug.getlocal(1, 1)
+print(value, x) -- 7, 7</code></pre></section>
+<section class="entry" id="debug-setlocal">
+<h3><a class="anchor" href="#debug-setlocal" aria-label="Link to debug.setlocal">#</a><code>debug.setlocal</code></h3>
+<p class="signature"><code>debug.setlocal(thread?, level, index, value): string?</code></p>
+<p>luaurs extension. Writes an active interpreter local slot and returns its name, or nil if absent.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local x = 7
+debug.setlocal(1, 1, 42)
+print(x) -- 42</code></pre></section>
+<section class="entry" id="debug-getmetatable">
+<h3><a class="anchor" href="#debug-getmetatable" aria-label="Link to debug.getmetatable">#</a><code>debug.getmetatable</code></h3>
+<p class="signature"><code>debug.getmetatable(value): table?</code></p>
+<p>luaurs extension. Returns the actual metatable, including if __metatable protects it, or nil.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local t = setmetatable({}, {__metatable = &quot;locked&quot;})
+print(type(debug.getmetatable(t))) -- table</code></pre></section>
+<section class="entry" id="debug-setmetatable">
+<h3><a class="anchor" href="#debug-setmetatable" aria-label="Link to debug.setmetatable">#</a><code>debug.setmetatable</code></h3>
+<p class="signature"><code>debug.setmetatable(value, metatableOrNil): any</code></p>
+<p>luaurs extension. Sets or clears the metatable through the VM API and returns the input.</p>
+<p class="errors"><strong>Errors.</strong> The second argument must be nil or a table. Readonly tables can reject modification.</p><pre><code class="language-luau">local t = {}
+print(debug.setmetatable(t, {}) == t) -- true</code></pre></section>
+<section class="entry" id="debug-getregistry">
+<h3><a class="anchor" href="#debug-getregistry" aria-label="Link to debug.getregistry">#</a><code>debug.getregistry</code></h3>
+<p class="signature"><code>debug.getregistry(): table</code></p>
+<p>luaurs extension. Returns the live VM registry.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(type(debug.getregistry())) -- table</code></pre></section>
+<section class="entry" id="debug-newcclosure">
+<h3><a class="anchor" href="#debug-newcclosure" aria-label="Link to debug.newcclosure">#</a><code>debug.newcclosure</code></h3>
+<p class="signature"><code>debug.newcclosure(fn, name?): function</code></p>
+<p>luaurs extension. Wraps fn in a native closure, forwards its arguments and results, and accepts an optional debug name.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local f = debug.newcclosure(function(x) return x + 1 end, &quot;increment&quot;)
+print(debug.info(f, &quot;n&quot;), f(2)) -- increment, 3</code></pre></section>
+<section class="entry" id="debug-newlclosure">
+<h3><a class="anchor" href="#debug-newlclosure" aria-label="Link to debug.newlclosure">#</a><code>debug.newlclosure</code></h3>
+<p class="signature"><code>debug.newlclosure(fn, name?): function</code></p>
+<p>luaurs extension. Wraps fn in a Luau closure with an optional name, defaulting to the wrapped function's name when available.</p>
+<p class="errors"><strong>Errors.</strong> A wrapper loading failure raises.</p><pre><code class="language-luau">local f = debug.newlclosure(function(x) return x + 1 end, &quot;increment&quot;)
+print(debug.info(f, &quot;n&quot;), f(2)) -- increment, 3</code></pre></section>
+<section class="entry" id="debug-setreadonly">
+<h3><a class="anchor" href="#debug-setreadonly" aria-label="Link to debug.setreadonly">#</a><code>debug.setreadonly</code></h3>
+<p class="signature"><code>debug.setreadonly(t, readonly): ()</code></p>
+<p>luaurs extension. Sets or clears the readonly bit on t.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">local t = {}
+debug.setreadonly(t, true)
+print(table.isfrozen(t)) -- true</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

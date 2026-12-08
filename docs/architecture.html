@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Follow a script from Luau source to bytecode and native execution.">
+<title>Architecture · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="architecture">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html" aria-current="page">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>Architecture</h1>
+<p class="lead">Follow a script from Luau source to bytecode and native execution.</p></header>
+<h2 id="workspace">Workspace crates</h2>
+<dl class="definitions">
+<dt><code>luau-common</code></dt>
+<dd>Bytecode definitions, builtin IDs, flags and shared utilities.</dd>
+<dt><code>luau-ast</code></dt>
+<dd>Lexing and parsing into an abstract syntax tree.</dd>
+<dt><code>luau-compiler</code></dt>
+<dd>Register bytecode compilation, including optimizations such as constant folding, inlining and loop unrolling.</dd>
+<dt><code>luau-rt</code></dt>
+<dd>Bytecode loader, VM, garbage collector, coroutines, libraries, and native code generation.</dd>
+<dt><code>luau-config</code></dt>
+<dd>Configuration parsing for <code>.luaurc</code> and <code>.config.luau</code>.</dd>
+<dt><code>luau-require</code></dt>
+<dd>Require-by-string resolution, module execution and caching.</dd>
+<dt><code>luaurs</code></dt>
+<dd>The high-level Rust embedding API and examples.</dd>
+<dt><code>luau</code></dt>
+<dd>The <code>luau</code> and <code>luau-compile</code> CLI binaries.</dd>
+</dl>
+<h2 id="pipeline">Execution pipeline</h2>
+<ol class="pipeline">
+<li><strong>Source to AST</strong>
+<p>The lexer produces tokens and the parser structures them as Luau syntax, including type annotations.</p></li>
+<li><strong>AST to bytecode</strong>
+<p>The compiler emits register instructions, constants and optional debug information. The runtime loader builds function prototypes and an entry closure.</p></li>
+<li><strong>Bytecode to VM execution</strong>
+<p><code>lvmexecute.rs</code> has the bytecode loop and single-step support. Normal dispatch uses the generated tail-call-threaded handlers in <code>lvmthreaded.rs</code>. <code>lbuiltins.rs</code> implements FASTCALL paths that can decline and fall back to ordinary calls.</p></li>
+<li><strong>Method compilation</strong>
+<p><code>codegen/</code> compiles supported functions to x86-64 machine code. It tracks register types and locations, keeps some loop values in machine registers and can recompile with runtime type information.</p></li>
+<li><strong>Hot-path recording</strong>
+<p><code>jit/</code> records from the single-step VM and optimizes recorded IR into native traces. Hooks on hot paths allow the recorder to enter from native code, and side exits restore VM state.</p></li>
+</ol>
+<h2 id="gc">Garbage collection</h2>
+<p>The runtime uses an incremental, non-generational mark-and-sweep collector. <code>lgc.rs</code> marks roots and reachable objects, uses write barriers to preserve marking invariants, cleans weak tables during the atomic phase, and sweeps allocator pages in steps. Allocation and heap goals influence pacing. Rust-side handles use registry references to keep VM objects alive.</p>
+<h2 id="roadmap">Roadmap</h2>
+<p>See <code>TODO.md</code> at the repository root for current port status, performance investigations and the outstanding tracing-JIT correctness work.</p>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

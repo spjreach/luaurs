@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Operations on unsigned 32-bit words represented as Luau numbers.">
+<title>bit32 · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="bit32">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html" aria-current="page">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Standard library</p>
+<h1>bit32</h1>
+<p class="lead">Operations on unsigned 32-bit words represented as Luau numbers.</p></header>
+<p class="source">Implementation <code>lbitlib.rs</code></p>
+<p>Bit positions start at 0 at the least-significant bit. Logical shifts by 32 or more produce zero. Arithmetic right shifts by 32 or more produce a sign-filled word.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="bit32-arshift">
+<h3><a class="anchor" href="#bit32-arshift" aria-label="Link to bit32.arshift">#</a><code>bit32.arshift</code></h3>
+<p class="signature"><code>bit32.arshift(x, shift): number</code></p>
+<p>Arithmetic right shift with sign extension. A negative shift goes left.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.arshift(0x80000000, 31)) -- 4294967295</code></pre></section>
+<section class="entry" id="bit32-band">
+<h3><a class="anchor" href="#bit32-band" aria-label="Link to bit32.band">#</a><code>bit32.band</code></h3>
+<p class="signature"><code>bit32.band(...numbers): number</code></p>
+<p>Bitwise AND. With no inputs returns all one bits.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.band(7, 3)) -- 3</code></pre></section>
+<section class="entry" id="bit32-bnot">
+<h3><a class="anchor" href="#bit32-bnot" aria-label="Link to bit32.bnot">#</a><code>bit32.bnot</code></h3>
+<p class="signature"><code>bit32.bnot(x): number</code></p>
+<p>Bitwise complement.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.bnot(0)) -- 4294967295</code></pre></section>
+<section class="entry" id="bit32-bor">
+<h3><a class="anchor" href="#bit32-bor" aria-label="Link to bit32.bor">#</a><code>bit32.bor</code></h3>
+<p class="signature"><code>bit32.bor(...numbers): number</code></p>
+<p>Bitwise OR. With no inputs returns zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.bor(1, 4)) -- 5</code></pre></section>
+<section class="entry" id="bit32-bxor">
+<h3><a class="anchor" href="#bit32-bxor" aria-label="Link to bit32.bxor">#</a><code>bit32.bxor</code></h3>
+<p class="signature"><code>bit32.bxor(...numbers): number</code></p>
+<p>Bitwise exclusive OR. With no inputs returns zero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.bxor(7, 3)) -- 4</code></pre></section>
+<section class="entry" id="bit32-btest">
+<h3><a class="anchor" href="#bit32-btest" aria-label="Link to bit32.btest">#</a><code>bit32.btest</code></h3>
+<p class="signature"><code>bit32.btest(...numbers): boolean</code></p>
+<p>Tests whether the AND of all arguments is nonzero.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.btest(6, 2)) -- true</code></pre></section>
+<section class="entry" id="bit32-extract">
+<h3><a class="anchor" href="#bit32-extract" aria-label="Link to bit32.extract">#</a><code>bit32.extract</code></h3>
+<p class="signature"><code>bit32.extract(x, field, width = 1): number</code></p>
+<p>Extracts width bits starting at field.</p>
+<p class="errors"><strong>Errors.</strong> Negative fields, nonpositive widths, and fields reaching past bit 31 raise.</p><pre><code class="language-luau">print(bit32.extract(0x3c, 2, 3)) -- 7</code></pre></section>
+<section class="entry" id="bit32-lrotate">
+<h3><a class="anchor" href="#bit32-lrotate" aria-label="Link to bit32.lrotate">#</a><code>bit32.lrotate</code></h3>
+<p class="signature"><code>bit32.lrotate(x, shift): number</code></p>
+<p>Rotates left, with the shift reduced modulo 32.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.lrotate(0x80000000, 1)) -- 1</code></pre></section>
+<section class="entry" id="bit32-lshift">
+<h3><a class="anchor" href="#bit32-lshift" aria-label="Link to bit32.lshift">#</a><code>bit32.lshift</code></h3>
+<p class="signature"><code>bit32.lshift(x, shift): number</code></p>
+<p>Logical left shift. Negative shifts go right.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.lshift(3, 2)) -- 12</code></pre></section>
+<section class="entry" id="bit32-replace">
+<h3><a class="anchor" href="#bit32-replace" aria-label="Link to bit32.replace">#</a><code>bit32.replace</code></h3>
+<p class="signature"><code>bit32.replace(x, value, field, width = 1): number</code></p>
+<p>Replaces width bits beginning at field with the low bits of value.</p>
+<p class="errors"><strong>Errors.</strong> Negative fields, nonpositive widths, and fields reaching past bit 31 raise.</p><pre><code class="language-luau">print(bit32.replace(0, 3, 2, 2)) -- 12</code></pre></section>
+<section class="entry" id="bit32-rrotate">
+<h3><a class="anchor" href="#bit32-rrotate" aria-label="Link to bit32.rrotate">#</a><code>bit32.rrotate</code></h3>
+<p class="signature"><code>bit32.rrotate(x, shift): number</code></p>
+<p>Rotates right, with the shift reduced modulo 32.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.rrotate(1, 1)) -- 2147483648</code></pre></section>
+<section class="entry" id="bit32-rshift">
+<h3><a class="anchor" href="#bit32-rshift" aria-label="Link to bit32.rshift">#</a><code>bit32.rshift</code></h3>
+<p class="signature"><code>bit32.rshift(x, shift): number</code></p>
+<p>Logical right shift. Negative shifts go left.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.rshift(8, 2)) -- 2</code></pre></section>
+<section class="entry" id="bit32-countlz">
+<h3><a class="anchor" href="#bit32-countlz" aria-label="Link to bit32.countlz">#</a><code>bit32.countlz</code></h3>
+<p class="signature"><code>bit32.countlz(x): number</code></p>
+<p>Counts leading zero bits. Zero returns 32.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.countlz(1)) -- 31</code></pre></section>
+<section class="entry" id="bit32-countrz">
+<h3><a class="anchor" href="#bit32-countrz" aria-label="Link to bit32.countrz">#</a><code>bit32.countrz</code></h3>
+<p class="signature"><code>bit32.countrz(x): number</code></p>
+<p>Counts trailing zero bits. Zero returns 32.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.countrz(8)) -- 3</code></pre></section>
+<section class="entry" id="bit32-byteswap">
+<h3><a class="anchor" href="#bit32-byteswap" aria-label="Link to bit32.byteswap">#</a><code>bit32.byteswap</code></h3>
+<p class="signature"><code>bit32.byteswap(x): number</code></p>
+<p>Reverses the order of the four bytes.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(bit32.byteswap(0x1234)) -- 873594880</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

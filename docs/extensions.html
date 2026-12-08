@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Find APIs added by luaurs and other libraries exposed by this checkout.">
+<title>Extension overview · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="extensions">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html" aria-current="page">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Additional APIs</p>
+<h1>Extension overview</h1>
+<p class="lead">Find APIs added by luaurs and other libraries exposed by this checkout.</p></header>
+<h2 id="extensions">luaurs extensions</h2>
+<dl class="definitions">
+<dt><code>task</code></dt>
+<dd><a href="task.html">Schedule work</a> with functions and suspended threads.</dd>
+<dt><code>Signal</code></dt>
+<dd><a href="signal.html">Connect handlers and waiters</a> to a signal.</dd>
+<dt><code>Regex</code></dt>
+<dd><a href="regex.html">Compile patterns and work with matches</a>.</dd>
+<dt><code>luaurs_jit</code></dt>
+<dd><a href="jit.html#controls">Control tracing</a> and inspect current trace counts.</dd>
+<dt><code>debug</code></dt>
+<dd><a href="debug.html">Inspect and modify VM internals</a> with the helpers marked as extensions on that page.</dd>
+</dl>
+<p>The CLI opens <code>task</code>, <code>Signal</code>, <code>Regex</code> and <code>luaurs_jit</code> through <code>luaL_openextlibs</code>. The Rust embedding crate opens them by default through <code>Options::task_library</code>. The extended <code>debug</code> functions are registered with the standard debug table.</p>
+<h2 id="other">Other registered APIs</h2>
+<p><a href="integer.html">integer</a> and the gated <a href="class.html">class</a> library are ports of Luau VM libraries. The CLI also installs <a href="base.html#loadstring">loadstring</a>, <a href="base.html#collectgarbage">collectgarbage</a> and <a href="base.html#require">require</a>. The <a href="os.html">os</a> table comes from <code>los.rs</code>. <code>lcfmt.rs</code> provides the formatting internals behind <a href="string.html#string-format">string.format</a>.</p>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

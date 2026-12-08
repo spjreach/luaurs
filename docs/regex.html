@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Compile regular expressions and inspect, split or replace their matches.">
+<title>Regex · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="regex">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html" aria-current="page">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">luaurs extension</p>
+<h1>Regex</h1>
+<p class="lead">Compile regular expressions and inspect, split or replace their matches.</p></header>
+<p class="source">Implementation <code>lregex.rs</code></p>
+<h2 id="patterns">Patterns and flags</h2>
+<p><code>i</code> ignores case, <code>m</code> makes line anchors multiline, <code>s</code> allows dot to match newlines, and <code>x</code> skips pattern whitespace and comments. Inline and scoped flags are supported, such as <code>(?i)</code> and <code>(?im-sx:...)</code>. Compatibility flags <code>g</code>, <code>u</code> and <code>U</code> are accepted with no effect.</p>
+<p>The engine compiles patterns to a Thompson NFA and matches using a Pike VM. Syntax includes alternation, named groups, greedy and lazy quantifiers, anchors, POSIX-style classes and Unicode properties. Backreferences and lookaround raise a pattern error.</p>
+<h2 id="objects">Object fields</h2>
+<p>A regex exposes <code>Pattern</code> (also <code>Source</code>), <code>Flags</code>, <code>GroupCount</code> and <code>GroupNames</code>. The last is a name-to-index map. <code>tostring(re)</code> returns <code>Regex(pattern)</code>.</p>
+<p>A match has <code>Text</code> (also <code>Value</code>), inclusive 1-based byte indices <code>Start</code> and <code>Finish</code>, and a zero-based half-open range <code>ByteStart</code> to <code>ByteEnd</code>. It has <code>GroupCount</code> and arrays <code>Captures</code>, <code>Starts</code>, and <code>Ends</code> indexed from 0 for the whole match, with absent captures yielding nil. <code>tostring(match)</code> gives the text.</p>
+<h2 id="replacement">Replacements</h2>
+<p>Replacement templates support <code>$0</code>, numbered references <code>$1</code> through <code>$99</code>, named references <code>${name}</code> or <code>$name</code>, and <code>$$</code> for one dollar. A replacement function receives the match object and its result becomes the replacement text.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="regex-new">
+<h3><a class="anchor" href="#regex-new" aria-label="Link to Regex.new">#</a><code>Regex.new</code></h3>
+<p class="signature"><code>Regex.new(pattern, flags?): Regex</code></p>
+<p>Compiles a pattern. Alias Regex.compile.</p>
+<p class="errors"><strong>Errors.</strong> Invalid patterns, flags or unsupported syntax raise.</p><pre><code class="language-luau">print(Regex.compile(&quot;cat&quot;, &quot;i&quot;):Test(&quot;CAT&quot;)) -- true</code></pre></section>
+<section class="entry" id="regex-escape">
+<h3><a class="anchor" href="#regex-escape" aria-label="Link to Regex.Escape">#</a><code>Regex.Escape</code></h3>
+<p class="signature"><code>Regex.Escape(text): string</code></p>
+<p>Escapes regex metacharacters for literal matching. Alias Regex.escape.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(Regex.escape(&quot;a.b&quot;)):Test(&quot;a.b&quot;)) -- true</code></pre></section>
+<section class="entry" id="re-match">
+<h3><a class="anchor" href="#re-match" aria-label="Link to re:Match">#</a><code>re:Match</code></h3>
+<p class="signature"><code>re:Match(contents): Match?</code></p>
+<p>Returns the first match or nil. Alias match.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;[?]&quot;):Match(&quot;abc?&quot;).Text) -- ?</code></pre></section>
+<section class="entry" id="re-matchmany">
+<h3><a class="anchor" href="#re-matchmany" aria-label="Link to re:MatchMany">#</a><code>re:MatchMany</code></h3>
+<p class="signature"><code>re:MatchMany(contents, limit?): {Match}</code></p>
+<p>Returns non-overlapping matches in order. Positive limit caps the number of matches. Omitted or nonpositive limit is unlimited. Aliases matchMany, MatchAll, matchAll.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(#Regex.new(&quot;[0-9]+&quot;):MatchAll(&quot;a1 b22 c3&quot;, 2)) -- 2</code></pre></section>
+<section class="entry" id="re-find">
+<h3><a class="anchor" href="#re-find" aria-label="Link to re:Find">#</a><code>re:Find</code></h3>
+<p class="signature"><code>re:Find(contents, init = 1): Match?</code></p>
+<p>Searches at or after a 1-based byte position. Negative init counts from the end and 0 starts at the beginning. Returns nil if no match. Alias find.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;a&quot;):find(&quot;aba&quot;, 2).Start) -- 3</code></pre></section>
+<section class="entry" id="re-test">
+<h3><a class="anchor" href="#re-test" aria-label="Link to re:Test">#</a><code>re:Test</code></h3>
+<p class="signature"><code>re:Test(contents): boolean</code></p>
+<p>Reports whether any match exists. Aliases test, IsMatch and isMatch.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;cat&quot;):IsMatch(&quot;dog&quot;)) -- false</code></pre></section>
+<section class="entry" id="re-replace">
+<h3><a class="anchor" href="#re-replace" aria-label="Link to re:Replace">#</a><code>re:Replace</code></h3>
+<p class="signature"><code>re:Replace(contentsOrMatch, replacement): string</code></p>
+<p>Replaces the first matching span in a string or in a match object's Text. Alias replace.</p>
+<p class="errors"><strong>Errors.</strong> Replacement callback errors propagate. A callback result must be string-convertible.</p><pre><code class="language-luau">local re = Regex.new(&quot;id:([0-9]+)&quot;)
+print(re:Replace(re:Match(&quot;id:42&quot;), &quot;$1&quot;)) -- 42</code></pre></section>
+<section class="entry" id="re-replaceall">
+<h3><a class="anchor" href="#re-replaceall" aria-label="Link to re:ReplaceAll">#</a><code>re:ReplaceAll</code></h3>
+<p class="signature"><code>re:ReplaceAll(contentsOrMatch, replacement): string</code></p>
+<p>Replaces each non-overlapping matching span. Accepts a string or match object as input. Alias replaceAll.</p>
+<p class="errors"><strong>Errors.</strong> Replacement callback errors propagate. A callback result must be string-convertible.</p><pre><code class="language-luau">print(Regex.new(&quot;[0-9]&quot;):replaceAll(&quot;a1b2&quot;, function(m) return &quot;[&quot; .. m.Text .. &quot;]&quot; end)) -- a[1]b[2]</code></pre></section>
+<section class="entry" id="re-split">
+<h3><a class="anchor" href="#re-split" aria-label="Link to re:Split">#</a><code>re:Split</code></h3>
+<p class="signature"><code>re:Split(contents, limit?): {string}</code></p>
+<p>Splits on non-overlapping matches. Positive limit bounds the number of pieces, with the remaining text in the last piece. Omitted or nonpositive limit is unlimited. Alias split.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(table.concat(Regex.new(&quot;,&quot;):split(&quot;a,b,c&quot;, 2), &quot;/&quot;)) -- a/b,c</code></pre></section>
+<section class="entry" id="re-count">
+<h3><a class="anchor" href="#re-count" aria-label="Link to re:Count">#</a><code>re:Count</code></h3>
+<p class="signature"><code>re:Count(contents): number</code></p>
+<p>Counts non-overlapping matches. Alias count.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;a&quot;):count(&quot;banana&quot;)) -- 3</code></pre></section>
+<section class="entry" id="re-getpattern">
+<h3><a class="anchor" href="#re-getpattern" aria-label="Link to re:GetPattern">#</a><code>re:GetPattern</code></h3>
+<p class="signature"><code>re:GetPattern(): string</code></p>
+<p>Returns the original pattern. Alias getPattern.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;a+&quot;):getPattern()) -- a+</code></pre></section>
+<section class="entry" id="match-getcapture">
+<h3><a class="anchor" href="#match-getcapture" aria-label="Link to match:GetCapture">#</a><code>match:GetCapture</code></h3>
+<p class="signature"><code>match:GetCapture(index = 0): string?</code></p>
+<p>Returns capture text or nil for an absent group. Index 0 is the whole match. Alias getCapture.</p>
+<p class="errors"><strong>Errors.</strong> Negative indices raise.</p><pre><code class="language-luau">local m = Regex.new(&quot;([a-z]+)=([0-9]+)&quot;):Match(&quot;x=42&quot;)
+print(m:getCapture(2)) -- 42</code></pre></section>
+<section class="entry" id="match-getstart">
+<h3><a class="anchor" href="#match-getstart" aria-label="Link to match:GetStart">#</a><code>match:GetStart</code></h3>
+<p class="signature"><code>match:GetStart(index = 0): number?</code></p>
+<p>Returns the 1-based starting byte of the capture, or nil. Alias getStart.</p>
+<p class="errors"><strong>Errors.</strong> Negative indices raise.</p><pre><code class="language-luau">local m = Regex.new(&quot;(b)&quot;):Match(&quot;abc&quot;)
+print(m:getStart(1)) -- 2</code></pre></section>
+<section class="entry" id="match-getend">
+<h3><a class="anchor" href="#match-getend" aria-label="Link to match:GetEnd">#</a><code>match:GetEnd</code></h3>
+<p class="signature"><code>match:GetEnd(index = 0): number?</code></p>
+<p>Returns the inclusive final byte of the capture, or nil. Alias getEnd.</p>
+<p class="errors"><strong>Errors.</strong> Negative indices raise.</p><pre><code class="language-luau">local m = Regex.new(&quot;(bc)&quot;):Match(&quot;abcd&quot;)
+print(m:getEnd(1)) -- 3</code></pre></section>
+<section class="entry" id="match-gettext">
+<h3><a class="anchor" href="#match-gettext" aria-label="Link to match:GetText">#</a><code>match:GetText</code></h3>
+<p class="signature"><code>match:GetText(): string</code></p>
+<p>Returns the whole match text. Alias getText.</p>
+<p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(Regex.new(&quot;b.&quot;):Match(&quot;abc&quot;):getText()) -- bc</code></pre></section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

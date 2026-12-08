@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="luaurs runs Luau scripts from the command line or inside a Rust application, with a default method JIT and an experimental tracing JIT.">
+<title>Luau in Rust · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="index">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html" aria-current="page">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>Luau in Rust</h1>
+<p class="lead">luaurs runs Luau scripts from the command line or inside a Rust application, with a default method JIT and an experimental tracing JIT.</p></header>
+<div class="hero">
+<h2 id="start">Run a Luau script</h2>
+<p>Build the CLI from the repository root, then run a <code>.luau</code> file.</p><pre><code class="language-sh">cargo build --release
+./target/release/luau hello.luau</code></pre></div>
+<div class="cards"><a class="card" href="start.html"><strong>Getting started</strong><span>Build, run and configure the CLI.</span></a><a class="card" href="embedding.html"><strong>Embed in Rust</strong><span>Run code, move values and register callbacks.</span></a><a class="card" href="base.html"><strong>Library reference</strong><span>Look up globals, signatures and examples.</span></a><a class="card" href="jit.html"><strong>JIT guide</strong><span>Choose an execution mode and inspect traces.</span></a></div>
+<h2 id="compatibility">Luau compatibility</h2>
+<p>luaurs is a Rust port of the Luau language runtime used by Roblox. It includes a lexer and parser, bytecode compiler, VM, standard libraries and two native execution tiers. The project’s README reports passing all 59 upstream conformance tests with method code generation on and off, and byte-for-byte agreement with C++ Luau for the bytecode comparison. Luau’s type checker, linter and autocomplete are still outside the port. Type annotations parse and compile.</p>
+<h2 id="performance">Performance</h2>
+<div class="stats">
+<div class="stat"><strong>164 / 217</strong><span>benchmark rows faster than C++ Luau</span></div>
+<div class="stat"><strong>0.77×</strong><span>geometric mean of C++ execution time</span></div>
+<div class="stat"><strong>184 / 217</strong><span>rows within 3% of C++ time or faster</span></div></div>
+<p>The README compares the luaurs method JIT with C++ Luau’s <code>--codegen</code> on the same Windows x64 machine, taking the best of three runs per benchmark. The size of the difference varies by workload. Tracing was faster than both C++ Luau and LuaJIT on six shootout programs in the README’s December 2026 run. The broader run recorded in <code>TODO.md</code> also found slowdowns and correctness failures, so tracing remains opt-in.</p>
+<p>luaurs and the upstream Luau materials in this repository use the MIT license. See <code>LICENSE</code> and <code>tests/LUAU_LICENSE.txt</code>.</p>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>
