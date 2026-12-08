@@ -71,8 +71,49 @@ pub(crate) unsafe fn str_reverse(L: *mut lua_State) -> i32 {
 }
 
 pub(crate) unsafe fn str_lower(L: *mut lua_State) -> i32 {
-    let s = luaL_checklstring(L, 1);
-    push_mapped(L, &s, |c| c.to_ascii_lowercase());
+    str_case::<false>(L)
+}
+
+// Weak entries for lower and upper. Live string addresses are unique across
+// states, and the epoch changes before either collection or state teardown.
+#[thread_local]
+static mut SHORT_CASE_CACHE: [(*mut TString, *mut TString, u64); 2] =
+    [(ptr::null_mut(), ptr::null_mut(), 0); 2];
+
+#[inline]
+unsafe fn str_case<const UPPER: bool>(L: *mut lua_State) -> i32 {
+    use crate::lgc::{luaC_checkGC, GC_EPOCH};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let arg = index2addr(L, 1);
+    let s = if ttisstring(arg) {
+        let input = tsvalue(arg);
+        let bytes = sbytes(input);
+        if bytes.len() <= 32 {
+            let cache = &raw mut SHORT_CASE_CACHE[UPPER as usize];
+            let epoch = GC_EPOCH.load(Relaxed);
+            let (key, result, saved_epoch) = *cache;
+            if input == key && epoch == saved_epoch {
+                luaC_checkGC(L);
+                // The check can start sweeping, invalidating the weak result.
+                if GC_EPOCH.load(Relaxed) == epoch {
+                    luaA_pushinterned(L, result);
+                    return 1;
+                }
+            }
+            let mut buf = [0u8; 32];
+            for (dst, &src) in buf.iter_mut().zip(bytes) {
+                *dst = if UPPER { src.to_ascii_uppercase() } else { src.to_ascii_lowercase() };
+            }
+            lua_pushlstring(L, &buf[..bytes.len()]);
+            *cache = (input, tsvalue((*L).top.sub(1)), GC_EPOCH.load(Relaxed));
+            return 1;
+        }
+        bytes
+    } else {
+        luaL_checklstring(L, 1)
+    };
+    push_mapped(L, s, |c| if UPPER { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() });
     1
 }
 
@@ -91,9 +132,7 @@ unsafe fn push_mapped(L: *mut lua_State, s: &[u8], f: impl Fn(u8) -> u8) {
 }
 
 pub(crate) unsafe fn str_upper(L: *mut lua_State) -> i32 {
-    let s = luaL_checklstring(L, 1);
-    push_mapped(L, &s, |c| c.to_ascii_uppercase());
-    1
+    str_case::<true>(L)
 }
 
 unsafe fn str_rep(L: *mut lua_State) -> i32 {
@@ -790,6 +829,36 @@ fn isliteralpattern(p: &[u8]) -> bool {
     !p.iter().any(|c| SPECIALS.contains(c) || *c == b')')
 }
 
+unsafe fn str_gsub_short(L: *mut lua_State) -> i32 {
+    let base = (*L).base;
+    if lua_gettop(L) == 3 && ttisstring(base.add(1)) {
+        let pattern = tsvalue(base.add(1));
+        if (*pattern).len == 1 && ttisstring(base) && ttisstring(base.add(2)) {
+            let src = sbytes(tsvalue(base));
+            let repl = sbytes(tsvalue(base.add(2)));
+            let pat = sbytes(pattern);
+            if src.len() <= 32 && repl.len() == 1 && repl[0] != L_ESC && isliteralpattern(pat) {
+                // With the default limit, replace every occurrence in a single stack copy.
+                let mut buf = [0u8; 32];
+                let out = &mut buf[..src.len()];
+                let needle = pat[0];
+                let replacement = repl[0];
+                let mut n = 0;
+                for (dst, &byte) in out.iter_mut().zip(src) {
+                    let matches = byte == needle;
+                    *dst = if matches { replacement } else { byte };
+                    n += matches as i32;
+                }
+                lua_pushlstring(L, out);
+                lua_pushinteger(L, n);
+                return 2;
+            }
+        }
+    }
+    become str_gsub(L)
+}
+
+#[inline(never)]
 unsafe fn str_gsub(L: *mut lua_State) -> i32 {
     let (srcp, srcl) = checkptr(L, 1);
     let (mut p, mut lp) = checkptr(L, 2);
@@ -932,20 +1001,24 @@ unsafe fn str_format(L: *mut lua_State) -> i32 {
         if c2 == L_ESC {
             b.addchar(c2);
             i += 1;
-        } else if c2 == b'*' {
-            i += 1;
-            arg += 1;
-            if arg > top {
-                luaL_error_owned(L, format!("missing argument #{}", arg));
-            }
-            b.addvalueany(arg);
         } else {
             arg += 1;
             if arg > top {
                 luaL_error_owned(L, format!("missing argument #{}", arg));
             }
-            if c2 == b's' {
-                b.addlstring(luaL_checklstring(L, arg));
+            if matches!(c2, b'*' | b's') {
+                let value = (*L).base.add(arg as usize - 1);
+                if ttisstring(value) {
+                    b.addlstring(sbytes(tsvalue(value)));
+                } else if c2 == b'*' {
+                    if ttisnumber(value) {
+                        crate::lnumutils::luai_num2str(&mut b.buf, nvalue(value));
+                    } else {
+                        b.addvalueany(arg);
+                    }
+                } else {
+                    b.addlstring(luaL_checklstring(L, arg));
+                }
                 i += 1;
                 continue;
             }
@@ -1011,9 +1084,10 @@ unsafe fn str_format(L: *mut lua_State) -> i32 {
                     }
                 }
                 b'*' => luaL_error(L, "'%*' does not take a form"),
+                // The reference's invalid-option message ends at the NUL conversion.
+                0 => luaL_error(L, "invalid option '%"),
                 _ => {
-                    let ch = if conv == 0 { String::new() } else { (conv as char).to_string() };
-                    luaL_error_owned(L, format!("invalid option '%{}' to 'format'", ch));
+                    luaL_error_owned(L, format!("invalid option '%{}' to 'format'", conv as char));
                 }
             }
         }
@@ -1461,7 +1535,7 @@ const STRLIB: &[luaL_Reg] = &[
     ("find", str_find),
     ("format", str_format),
     ("gmatch", gmatch),
-    ("gsub", str_gsub),
+    ("gsub", str_gsub_short),
     ("len", str_len),
     ("lower", str_lower),
     ("match", str_match),

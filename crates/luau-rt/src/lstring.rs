@@ -179,11 +179,23 @@ pub unsafe fn luaS_newlstr(L: *mut lua_State, s: &[u8]) -> *mut TString {
     while !el.is_null() {
         // (the stored hash first: most other strings in the bucket differ
         // there, no byte compare)
-        if (*el).hash == h && (*el).len as usize == s.len() && TString::bytes(el) == s {
-            if isdead(g, el as *mut GCObject) {
-                changewhite(el as *mut GCObject);
+        if (*el).hash == h && (*el).len as usize == s.len() {
+            let equal = if (8..=16).contains(&s.len()) {
+                // Two in-bounds words cover the whole string, including an overlapping tail.
+                let load = |p: *const u8| ptr::read_unaligned(p.cast::<u64>());
+                let a = s.as_ptr();
+                let b = getstr(el);
+                let tail = s.len() - 8;
+                load(a) == load(b) && load(a.add(tail)) == load(b.add(tail))
+            } else {
+                TString::bytes(el) == s
+            };
+            if equal {
+                if isdead(g, el as *mut GCObject) {
+                    changewhite(el as *mut GCObject);
+                }
+                return el;
             }
-            return el;
         }
         el = (*el).snext;
     }

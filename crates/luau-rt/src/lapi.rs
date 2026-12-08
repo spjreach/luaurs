@@ -675,6 +675,15 @@ pub unsafe fn lua_pushlstring(L: *mut lua_State, s: &[u8]) {
     api_incr_top(L);
 }
 
+/// Pushes a live interned string after the caller has checked GC.
+#[inline]
+pub(crate) unsafe fn luaA_pushinterned(L: *mut lua_State, s: *mut TString) {
+    luaC_threadbarrier(L);
+    ensure_stack(L, 1);
+    setsvalue((*L).top, s);
+    api_incr_top(L);
+}
+
 #[inline]
 pub unsafe fn lua_pushstring(L: *mut lua_State, s: &str) {
     lua_pushlstring(L, s.as_bytes())
