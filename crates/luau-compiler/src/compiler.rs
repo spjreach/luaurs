@@ -43,6 +43,8 @@ pub struct CompileOptions {
     /// `DebugLuauUserDefinedClasses`: compile `class` declarations
     /// (bytecode version `LBC_VERSION_CLASSES`).
     pub classes: bool,
+    /// Enable the luaurs-only match syntax.
+    pub luaurs_match: bool,
     /// `vectorLib` / `vectorCtor` / `vectorType`: host-provided vector
     /// constructor (`lib.ctor(...)` or global `ctor(...)`) and type name.
     pub vector_lib: Option<String>,
@@ -59,6 +61,7 @@ impl Default for CompileOptions {
             type_info_level: 0,
             vector_double: false,
             classes: false,
+            luaurs_match: false,
             vector_lib: None,
             vector_ctor: None,
             vector_type: None,
@@ -2351,6 +2354,185 @@ impl<'a> Compiler<'a> {
         self.patch_jump(expr.location, then_label, end_label);
     }
 
+    fn compile_match<T>(
+        &mut self,
+        node: &'a AstMatch<T>,
+        mut compile_body: impl FnMut(&mut Self, Option<&'a T>) -> bool,
+    ) {
+        if !self.options.luaurs_match {
+            CompileError::raise(node.location, "Match syntax requires LuaursMatch");
+        }
+        scoped!(self, {
+            let value = self.alloc_reg(node.location, 1);
+            self.compile_expr_temp(&node.scrutinee, value);
+            let mut exits = Vec::new();
+            for arm in &node.arms {
+                scoped!(self, {
+                    let first_local = self.local_stack.len();
+                    let bindings = self.alloc_reg(arm.location, arm.bindings.len() as u32);
+                    let mut successes = Vec::new();
+                    let mut failures = Vec::new();
+                    for (index, pattern) in arm.patterns.iter().enumerate() {
+                        self.patch_jumps(arm.location, &failures, self.bytecode.emit_label());
+                        failures.clear();
+                        self.set_debug_line(arm.location);
+                        if arm.patterns.len() > 1 {
+                            // An unsuccessful alternative may have bound some slots.
+                            for slot in 0..arm.bindings.len() {
+                                self.bytecode.emit_abc(Opcode::LoadNil, bindings + slot as u8, 0, 0);
+                            }
+                        }
+                        self.compile_match_pattern(pattern, value, bindings, arm.location, &mut failures);
+                        if index + 1 < arm.patterns.len() {
+                            successes.push(self.bytecode.emit_label());
+                            self.bytecode.emit_ad(Opcode::Jump, 0, 0);
+                        }
+                    }
+                    self.patch_jumps(arm.location, &successes, self.bytecode.emit_label());
+                    for (slot, local) in arm.bindings.iter().enumerate() {
+                        self.push_local(local, bindings + slot as u8, DEFAULT_ALLOC_PC);
+                    }
+
+                    let mut guard_failures = Vec::new();
+                    if let Some(guard) = &arm.guard {
+                        self.compile_condition_value(guard, None, &mut guard_failures, false);
+                    }
+                    let terminates = compile_body(self, Some(&arm.body));
+                    if !terminates {
+                        self.close_locals(first_local);
+                        exits.push(self.bytecode.emit_label());
+                        self.bytecode.emit_ad(Opcode::Jump, 0, 0);
+                    }
+
+                    if !guard_failures.is_empty() {
+                        self.patch_jumps(arm.location, &guard_failures, self.bytecode.emit_label());
+                        self.close_locals(first_local);
+                    }
+                    self.pop_locals(first_local);
+                    self.patch_jumps(arm.location, &failures, self.bytecode.emit_label());
+                });
+            }
+            compile_body(self, node.fallback.as_ref());
+            self.patch_jumps(node.location, &exits, self.bytecode.emit_label());
+        });
+    }
+
+    fn compile_match_pattern(
+        &mut self,
+        pattern: &'a AstPattern,
+        value: u8,
+        bindings: u8,
+        loc: Location,
+        failures: &mut Vec<usize>,
+    ) {
+        scoped!(self, {
+            match pattern {
+                AstPattern::Wildcard => {}
+                AstPattern::Bind { slot, type_name } => {
+                    if let Some(name) = type_name {
+                        failures.push(self.compile_match_type_test(value, name, lbf::TYPEOF, loc));
+                    }
+                    self.bytecode.emit_abc(Opcode::Move, bindings + *slot as u8, value, 0);
+                }
+                AstPattern::Literal(expr) => {
+                    let failure = match expr {
+                        AstExpr::ConstantNil(_) => self.emit_match_constant_jump(Opcode::JumpXEqKNil, value, 0, true, loc),
+                        AstExpr::ConstantBool(b) => {
+                            self.emit_match_constant_jump(Opcode::JumpXEqKB, value, i32::from(b.value), true, loc)
+                        }
+                        AstExpr::ConstantNumber(n) => {
+                            let cid = self.bytecode.add_constant_number(n.value);
+                            self.emit_match_constant_jump(Opcode::JumpXEqKN, value, cid, true, loc)
+                        }
+                        AstExpr::ConstantString(s) => {
+                            let cid = self.bytecode.add_constant_string(&s.value);
+                            self.emit_match_constant_jump(Opcode::JumpXEqKS, value, cid, true, loc)
+                        }
+                        _ => {
+                            // Integer constants use the register comparison, as in ordinary Luau.
+                            let literal = self.alloc_reg(loc, 1);
+                            self.compile_expr_temp(expr, literal);
+                            let failure = self.bytecode.emit_label();
+                            self.bytecode.emit_ad(Opcode::JumpIfNotEq, value, 0);
+                            self.bytecode.emit_aux(u32::from(literal));
+                            failure
+                        }
+                    };
+                    failures.push(failure);
+                }
+                AstPattern::Range { start, end, inclusive } => {
+                    failures.push(self.compile_match_type_test(value, "number", lbf::TYPE, loc));
+                    let bound = self.alloc_reg(loc, 1);
+                    self.compile_expr_temp(start, bound);
+                    failures.push(self.bytecode.emit_label());
+                    self.bytecode.emit_ad(Opcode::JumpIfNotLe, bound, 0);
+                    self.bytecode.emit_aux(u32::from(value));
+                    self.compile_expr_temp(end, bound);
+                    failures.push(self.bytecode.emit_label());
+                    self.bytecode.emit_ad(if *inclusive { Opcode::JumpIfNotLe } else { Opcode::JumpIfNotLt }, value, 0);
+                    self.bytecode.emit_aux(u32::from(bound));
+                }
+                AstPattern::Table(fields) => {
+                    failures.push(self.compile_match_type_test(value, "table", lbf::TYPE, loc));
+                    for (key, field) in fields {
+                        scoped!(self, {
+                            let result = self.alloc_reg(loc, 1);
+                            match key {
+                                AstPatternKey::Field(name) => {
+                                    let text = name.0.as_bytes();
+                                    let cid = self.bytecode.add_constant_string(text);
+                                    if cid < 0 {
+                                        const_limit(loc);
+                                    }
+                                    self.bytecode.emit_abc(Opcode::GetTableKs, result, value, BytecodeBuilder::get_string_hash(text) as u8);
+                                    self.bytecode.emit_aux(cid as u32);
+                                    failures.push(self.emit_match_constant_jump(Opcode::JumpXEqKNil, result, 0, false, loc));
+                                }
+                                AstPatternKey::Index(index) if *index <= 256 => {
+                                    self.bytecode.emit_abc(Opcode::GetTableN, result, value, (*index - 1) as u8);
+                                }
+                                AstPatternKey::Index(index) => {
+                                    self.compile_expr_constant(loc, &Constant::Number(f64::from(*index)), result);
+                                    self.bytecode.emit_abc(Opcode::GetTable, result, value, result);
+                                }
+                            }
+                            self.compile_match_pattern(field, result, bindings, loc, failures);
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    fn compile_match_type_test(&mut self, value: u8, name: &str, builtin: i32, loc: Location) -> usize {
+        scoped!(self, {
+            let call = self.alloc_reg(loc, 2);
+            // Use the same FASTCALL/global fallback convention as explicit Luau builtin calls.
+            // The synthesized global bypasses lexical bindings called type or typeof.
+            let fastcall = self.bytecode.emit_label();
+            self.bytecode.emit_abc(Opcode::FastCall1, builtin as u8, value, 0);
+            self.bytecode.emit_abc(Opcode::Move, call + 1, value, 0);
+            let global = AstName(if builtin == lbf::TYPE { "type" } else { "typeof" });
+            self.compile_expr_global(&AstExprGlobal { location: loc, name: global }, call);
+            if !self.bytecode.patch_skip_c(fastcall, self.bytecode.emit_label()) {
+                jump_limit(loc);
+            }
+            self.bytecode.emit_abc(Opcode::Call, call, 2, 2);
+            let expected = self.bytecode.add_constant_string(name.as_bytes());
+            self.emit_match_constant_jump(Opcode::JumpXEqKS, call, expected, true, loc)
+        })
+    }
+
+    fn emit_match_constant_jump(&mut self, opcode: Opcode, value: u8, constant: i32, negate: bool, loc: Location) -> usize {
+        if constant < 0 {
+            const_limit(loc);
+        }
+        let jump = self.bytecode.emit_label();
+        self.bytecode.emit_ad(opcode, value, 0);
+        self.bytecode.emit_aux(constant as u32 | (u32::from(negate) << 31));
+        jump
+    }
+
     fn compile_expr_interp_string(&mut self, expr: &'a AstExprInterpString, target: u8, target_temp: bool) {
         let mut format = Vec::new();
         let mut skipped_sub = 0usize;
@@ -2847,6 +3029,14 @@ impl<'a> Compiler<'a> {
             AstExpr::Binary(b) => self.compile_expr_binary(node, b, target, target_temp),
             AstExpr::TypeAssertion(t) => self.compile_expr(&t.expr, target, target_temp),
             AstExpr::IfElse(ie) => self.compile_expr_if_else(ie, target, target_temp),
+            AstExpr::Match(node) => self.compile_match(node, |compiler, body| {
+                if let Some(body) = body {
+                    compiler.compile_expr(body, target, target_temp);
+                } else {
+                    compiler.bytecode.emit_abc(Opcode::LoadNil, target, 0, 0);
+                }
+                false
+            }),
             AstExpr::InterpString(s) => self.compile_expr_interp_string(s, target, target_temp),
             AstExpr::Instantiate(i) => self.compile_expr(&i.expr, target, target_temp),
             AstExpr::Error(e) => CompileError::raise(e.location, "Unexpected error expression"),
@@ -3907,6 +4097,14 @@ impl<'a> Compiler<'a> {
         match node {
             AstStat::Block(b) => self.compile_block_inner(b),
             AstStat::If(s) => self.compile_stat_if(s),
+            AstStat::Match(node) => self.compile_match(node, |compiler, body| {
+                if let Some(body) = body {
+                    compiler.compile_block_stat(body);
+                    compiler.always_terminates_block(body)
+                } else {
+                    false
+                }
+            }),
             AstStat::While(s) => self.compile_stat_while(s),
             AstStat::Repeat(s) => self.compile_stat_repeat(s),
             AstStat::Break(_) => {
@@ -4520,7 +4718,7 @@ pub fn compile_source(source: &[u8], options: CompileOptions) -> Vec<u8> {
     let arena = ArenaScope(fastalloc::arena_begin());
     let names = luau_ast::name_table::AstNameTable::new();
     let mut names = names;
-    let parsed = luau_ast::parser::parse(source, &mut names);
+    let parsed = luau_ast::parser::parse_with_match(source, &mut names, options.luaurs_match);
     fastalloc::arena_end();
     let result = if let Some(e) = parsed.errors.first() {
         Err(format!(":{}: {}", e.location.begin.line + 1, e.message))

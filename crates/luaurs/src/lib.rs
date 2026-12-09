@@ -190,10 +190,12 @@ impl Luau {
     }
 
     fn compile_options(&self) -> CompileOptions {
+        luau_common::fflags::initialize();
         CompileOptions {
             optimization_level: self.inner.opts.optimization_level,
             debug_level: self.inner.opts.debug_level,
             classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
+            luaurs_match: luau_common::fflags::LuaursMatch.get(),
             ..Default::default()
         }
     }

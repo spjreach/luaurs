@@ -87,7 +87,11 @@ unsafe fn lua_loadstring(L: *mut lua_State) -> i32 {
     let chunkname = if lua_isnoneornil(L, 2) { s.clone() } else { luaL_checklstring(L, 2).to_vec() };
     lua_setsafeenv(L, LUA_ENVIRONINDEX, 0);
     // luau_compile with null options: O1, debug level 1
-    let opts = CompileOptions { classes: luau_ast::parser::USER_DEFINED_CLASSES.get(), ..Default::default() };
+    let opts = CompileOptions {
+        classes: luau_ast::parser::USER_DEFINED_CLASSES.get(),
+        luaurs_match: luau_ast::parser::LUAURS_MATCH.get(),
+        ..Default::default()
+    };
     let bytecode = luau_compiler::compile_source(&s, opts);
     if luau_load(L, &chunkname, &bytecode, 0) == 0 {
         return 1;
@@ -1404,7 +1408,7 @@ fn plan(name: &str) -> Vec<(Test, Option<unsafe fn()>)> {
         }
         "iter.luau" => vec![(t(Some(setup_iter)), None)],
         "userdata.luau" => vec![(t(Some(setup_int64)), None)],
-        "native_integer_spills.luau" => at_levels(None),
+        "native_integer_spills.luau" | "luaurs_match.luau" => at_levels(None),
         "native_userdata.luau" => at_levels(Some(setup_vec_userdata)),
         "promotion.luau" | "udata_direct.luau" => vec![(t(Some(setup_vec_userdata)), None)],
         "jit_inliner.luau" => {
@@ -1488,6 +1492,7 @@ unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Resu
     let chunkname = format!("={}", name);
     let mut opts = test.opts.clone();
     opts.classes = luau_ast::parser::USER_DEFINED_CLASSES.get();
+    opts.luaurs_match = name == "luaurs_match.luau" || luau_ast::parser::LUAURS_MATCH.get();
     let bytecode = luau_compiler::compile_source(source, opts);
     let result = luau_load(L, chunkname.as_bytes(), &bytecode, 0);
     if result == 0 {

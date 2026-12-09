@@ -790,10 +790,27 @@ impl<'a, 'm> ValueVisitor<'a, 'm> {
         self.block(&f.body);
     }
 
+    fn visit_match<T>(&mut self, node: &'a AstMatch<T>, visit_body: impl Fn(&mut Self, &'a T)) {
+        self.expr(&node.scrutinee);
+        for arm in &node.arms {
+            for local in &arm.bindings {
+                self.var(local).init = None;
+            }
+            if let Some(guard) = &arm.guard {
+                self.expr(guard);
+            }
+            visit_body(self, &arm.body);
+        }
+        if let Some(body) = &node.fallback {
+            visit_body(self, body);
+        }
+    }
+
     fn expr(&mut self, e: &'a AstExpr) {
         match e {
             AstExpr::Local(l) => self.use_local(l),
             AstExpr::Function(f) => self.function(f),
+            AstExpr::Match(n) => self.visit_match(n, Self::expr),
             AstExpr::IfElse(n) => {
                 if let Some(cl) = &n.condition_local {
                     self.var(cl).init = Some(Init::Expr(&n.condition));
@@ -874,6 +891,7 @@ impl<'a, 'm> ValueVisitor<'a, 'm> {
                     self.stat(e);
                 }
             }
+            AstStat::Match(n) => self.visit_match(n, Self::block),
             AstStat::While(n) => {
                 self.expr(&n.condition);
                 self.block(&n.body);
@@ -1678,6 +1696,19 @@ impl<'m, 'a> ConstantFolder<'m, 'a> {
                     C::Unknown
                 }
             }
+            AstExpr::Match(n) => {
+                self.analyze(&n.scrutinee);
+                for arm in &n.arms {
+                    if let Some(guard) = &arm.guard {
+                        self.analyze(guard);
+                    }
+                    self.analyze(&arm.body);
+                }
+                if let Some(body) = &n.fallback {
+                    self.analyze(body);
+                }
+                C::Unknown
+            }
             AstExpr::InterpString(s) => {
                 let mut only_const = true;
                 let mut parts: Vec<Rc<[u8]>> = Vec::new();
@@ -2046,6 +2077,20 @@ impl CostVisitor<'_> {
                 cost
             }
             AstExpr::Instantiate(i) => self.model(&i.expr),
+            AstExpr::Match(n) => {
+                let mut cost = self.model(&n.scrutinee);
+                for arm in &n.arms {
+                    cost.add_assign(Cost::c(arm.patterns.len() as i32 + 1));
+                    if let Some(guard) = &arm.guard {
+                        cost.add_assign(self.model(guard));
+                    }
+                    cost.add_assign(self.model(&arm.body));
+                }
+                if let Some(body) = &n.fallback {
+                    cost.add_assign(self.model(body));
+                }
+                cost
+            }
             AstExpr::Error(_) => Cost::default(),
         }
     }

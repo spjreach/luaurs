@@ -254,6 +254,8 @@ pub const DEFAULT_GC_STEP_SIZE: i32 = 1;
 registry! {
     DebugLuauUserDefinedClasses: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Feature, "", "Enable user-defined classes in parsing, bytecode and the VM";
+    LuaursMatch: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_MATCH", "Enable experimental match expressions and statements";
     FixMathNoisePrecision: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Feature, "", "Reduce the inputs to math.noise to its periodic domain";
     HOTLOOP: IntFlag / Int = IntFlag::new(DEFAULT_HOTLOOP as u64, 0, u32::MAX as u64),

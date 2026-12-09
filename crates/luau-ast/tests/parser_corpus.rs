@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use luau_ast::name_table::AstNameTable;
-use luau_ast::parser::parse;
+use luau_ast::parser::parse_with_match;
 
 fn conformance_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance")
@@ -42,7 +42,7 @@ fn parses_luau_conformance_corpus() {
         let mut names = AstNameTable::new();
         luau_ast::parser::USER_DEFINED_CLASSES
             .store(CLASS_SCRIPTS.contains(&name.as_str()), std::sync::atomic::Ordering::Relaxed);
-        let result = parse(&source, &mut names);
+        let result = parse_with_match(&source, &mut names, name == "luaurs_match.luau");
 
         if result.errors.is_empty() {
             parsed += 1;

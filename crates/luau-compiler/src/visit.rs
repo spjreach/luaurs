@@ -40,6 +40,23 @@ pub fn walk_function<'a, V: Visitor<'a> + ?Sized>(v: &mut V, f: &'a AstExprFunct
     }
 }
 
+fn walk_match<'a, T, V: Visitor<'a> + ?Sized>(
+    visitor: &mut V,
+    node: &'a AstMatch<T>,
+    walk_body: impl Fn(&mut V, &'a T),
+) {
+    walk_expr(visitor, &node.scrutinee);
+    for arm in &node.arms {
+        if let Some(guard) = &arm.guard {
+            walk_expr(visitor, guard);
+        }
+        walk_body(visitor, &arm.body);
+    }
+    if let Some(body) = &node.fallback {
+        walk_body(visitor, body);
+    }
+}
+
 pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(v: &mut V, e: &'a AstExpr) {
     if !v.visit_expr(e) {
         return;
@@ -77,6 +94,7 @@ pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(v: &mut V, e: &'a AstExpr) {
             walk_expr(v, &n.true_expr);
             walk_expr(v, &n.false_expr);
         }
+        AstExpr::Match(n) => walk_match(v, n, walk_expr),
         AstExpr::InterpString(n) => {
             for x in &n.expressions {
                 walk_expr(v, x);
@@ -105,6 +123,7 @@ pub fn walk_stat<'a, V: Visitor<'a> + ?Sized>(v: &mut V, s: &'a AstStat) {
                 walk_stat(v, e);
             }
         }
+        AstStat::Match(n) => walk_match(v, n, walk_block),
         AstStat::While(n) => {
             walk_expr(v, &n.condition);
             walk_block(v, &n.body);

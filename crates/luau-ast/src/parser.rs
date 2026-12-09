@@ -134,8 +134,15 @@ impl ParseResult {
 
 /// Parse a chunk of Luau source.
 pub fn parse(source: &[u8], names: &mut AstNameTable) -> ParseResult {
+    luau_common::fflags::initialize();
+    parse_with_match(source, names, LUAURS_MATCH.get())
+}
+
+/// Parse with an explicit setting for the experimental match syntax.
+pub fn parse_with_match(source: &[u8], names: &mut AstNameTable, luaurs_match: bool) -> ParseResult {
     let hot_comments = scan_hot_comments(source, names);
     let mut parser = Parser::new(source, names);
+    parser.luaurs_match = luaurs_match.then(Default::default);
     let result = parser.parse_chunk();
     let end_line = parser.lexer.current().location.end.line as usize;
     let fenv_use = (!parser.fenv_hidden).then_some((parser.fenv_get, parser.fenv_set));
@@ -170,6 +177,7 @@ pub fn parse(source: &[u8], names: &mut AstNameTable) -> ParseResult {
 // (the error is boxed: a parse result is then two words, returned in
 // registers, instead of going through memory on every recursive call)
 type PResult<T> = Result<T, Box<ParseError>>;
+type MatchProbes = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u32, bool>>>;
 
 pub struct Parser<'src, 'names> {
     source: &'src [u8],
@@ -186,6 +194,8 @@ pub struct Parser<'src, 'names> {
     /// Nesting of `typeof(...)` and attribute arguments.
     hidden_depth: u32,
     lexer: Lexer<'src, 'names>,
+    /// Enabled parsers share lookahead results with their speculative cursors.
+    luaurs_match: Option<MatchProbes>,
     function_depth: usize,
     loop_depth: usize,
     /// Lexical scopes, innermost last, used for `shadow` links.
@@ -218,6 +228,7 @@ pub struct Parser<'src, 'names> {
 
 /// `FFlag::DebugLuauUserDefinedClasses`: parse `class` declarations.
 pub use luau_common::fflags::DebugLuauUserDefinedClasses as USER_DEFINED_CLASSES;
+pub use luau_common::fflags::LuaursMatch as LUAURS_MATCH;
 
 fn classes_enabled() -> bool {
     USER_DEFINED_CLASSES.get()
@@ -260,9 +271,14 @@ impl<'src, 'names> Parser<'src, 'names> {
         lexer.set_skip_comments(true);
         // The C++ Parser constructor primes the lexer with the first token.
         lexer.next();
+        Self::with_lexer(source, lexer)
+    }
+
+    fn with_lexer(source: &'src [u8], lexer: Lexer<'src, 'names>) -> Self {
         Parser {
             source,
             lexer,
+            luaurs_match: None,
             function_depth: 0,
             loop_depth: 0,
             scopes: vec![Vec::new()],
@@ -564,6 +580,10 @@ impl<'src, 'names> Parser<'src, 'names> {
     }
 
     fn parse_block(&mut self) -> PResult<AstStatBlock> {
+        self.parse_block_until(false)
+    }
+
+    fn parse_block_until(&mut self, match_arm: bool) -> PResult<AstStatBlock> {
         // `parseBlockNoScope`: a block spans from the end of the token before
         // it to the start of the token that follows it.
         let begin = self.lexer.previous_location().end;
@@ -571,9 +591,9 @@ impl<'src, 'names> Parser<'src, 'names> {
         let mut has_end = false;
         self.block_depth += 1;
 
-        while !self.at_block_end() {
+        while !self.at_block_end() && !(match_arm && self.at_match_arm()) {
             if let LexemeType::Reserved(Kw::RETURN) = self.cur() {
-                let stat = self.parse_return()?;
+                let stat = self.parse_return(match_arm)?;
                 body.push(Box::new(stat));
                 break;
             }
@@ -593,7 +613,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             // A `return` may be followed by `end`, and any statement may be
             // terminated by a semicolon.
             if let LexemeType::Reserved(Kw::RETURN) = self.cur() {
-                let stat = self.parse_return()?;
+                let stat = self.parse_return(match_arm)?;
                 body.push(Box::new(stat));
                 break;
             }
@@ -614,12 +634,12 @@ impl<'src, 'names> Parser<'src, 'names> {
         })
     }
 
-    fn parse_return(&mut self) -> PResult<AstStat> {
+    fn parse_return(&mut self, match_arm: bool) -> PResult<AstStat> {
         let begin = self.cur_lexeme().location.begin;
         self.expect_kw(Kw::RETURN, "")?;
 
         let mut list = Vec::new();
-        if !self.at_block_end() && self.cur() != LexemeType::Char(b';') {
+        if !self.at_block_end() && self.cur() != LexemeType::Char(b';') && !(match_arm && self.at_match_arm()) {
             list = self.parse_expr_list()?;
         }
 
@@ -665,6 +685,11 @@ impl<'src, 'names> Parser<'src, 'names> {
             // contextual keywords are names unless the statement turns out
             // to be neither a call nor an assignment (C++ `parseStat`)
             LexemeType::Name => match self.cur_name() {
+                Some("match") if self.starts_match() => {
+                    let mut node = self.parse_match(|parser, is_arm| parser.parse_block_until(is_arm))?;
+                    node.has_semicolon = self.skip_semicolon();
+                    Ok(AstStat::Match(Box::new(node)))
+                }
                 Some("continue") if !continues_expression(self.lexer.lookahead().ty) => self.parse_continue_statement(),
                 Some("type") if !continues_expression(self.lexer.lookahead().ty) => self.parse_type_alias_statement(false),
                 Some("export") if !continues_expression(self.lexer.lookahead().ty) => self.parse_export_statement(),
@@ -2331,6 +2356,9 @@ impl<'src, 'names> Parser<'src, 'names> {
                 Ok(AstExpr::Varargs(Box::new(AstExprVarargs { location: lex.location })))
             }
             LexemeType::Reserved(Kw::IF) => self.parse_if_expr(),
+            LexemeType::Name if self.cur_name() == Some("match") && self.starts_match() => {
+                self.parse_match(|parser, _| parser.parse_expr()).map(|node| AstExpr::Match(Box::new(node)))
+            }
             LexemeType::Name => {
                 self.advance();
                 let name = match lex.data {
@@ -2361,6 +2389,208 @@ impl<'src, 'names> Parser<'src, 'names> {
             }
             _ => self.name_fail("expression"),
         }
+    }
+
+    fn probe_match(&mut self, check: impl FnOnce(&mut Parser<'_, '_>) -> bool) -> bool {
+        let Some(cache) = self.luaurs_match.clone() else { return false };
+        let offset = self.lexer.get_offset();
+        if let Some(result) = cache.borrow().get(&offset).copied() {
+            return result;
+        }
+
+        // A failed probe must leave the real cursor, scopes, and parse statistics intact.
+        let mut names = AstNameTable::new();
+        let mut probe = Parser::with_lexer(self.source, self.lexer.fork(&mut names));
+        probe.luaurs_match = Some(cache.clone());
+        probe.recursion = self.recursion;
+        probe.vararg = self.vararg;
+        let result = check(&mut probe);
+        cache.borrow_mut().insert(offset, result);
+        result
+    }
+
+    fn starts_match(&mut self) -> bool {
+        self.probe_match(|probe| {
+            probe.advance();
+            probe.parse_expr().is_ok() && probe.at_match_arm()
+        })
+    }
+
+    fn at_match_arm(&mut self) -> bool {
+        self.cur_name() == Some("when") && self.probe_match(|probe| probe.parse_match_header().is_ok())
+    }
+
+    fn parse_match<T>(
+        &mut self,
+        mut parse_body: impl FnMut(&mut Self, bool) -> PResult<T>,
+    ) -> PResult<AstMatch<T>> {
+        let begin = self.cur_lexeme().location.begin;
+        self.advance();
+        let scrutinee = self.parse_expr()?;
+        let mut arms = Vec::new();
+        while self.cur_name() == Some("when") {
+            let location = self.cur_lexeme().location;
+            self.push_scope();
+            let (patterns, bindings, guard) = self.parse_match_header()?;
+            let body = parse_body(self, true)?;
+            self.pop_scope();
+            arms.push(AstMatchArm { location, patterns, bindings, guard, body });
+        }
+        let fallback = if self.accept_kw(Kw::ELSE) {
+            self.push_scope();
+            let body = parse_body(self, false)?;
+            self.pop_scope();
+            Some(body)
+        } else {
+            None
+        };
+        let end = self.cur_lexeme().location.end;
+        self.expect_kw(Kw::END, "to close match")?;
+        Ok(AstMatch { location: Location::new(begin, end), scrutinee, arms, fallback, has_semicolon: false })
+    }
+
+    fn parse_match_header(&mut self) -> PResult<(Vec<AstPattern>, Vec<Arc<AstLocal>>, Option<AstExpr>)> {
+        self.lexer.pattern_numbers = true;
+        self.advance(); // when
+        let mut patterns = Vec::new();
+        let mut bindings = Vec::new();
+        loop {
+            patterns.push(self.parse_pattern(&mut bindings, &mut Default::default())?);
+            if !self.accept_char(b',') {
+                break;
+            }
+        }
+        self.lexer.pattern_numbers = false;
+
+        let export_pending = std::mem::replace(&mut self.export_pending, false);
+        let bindings = bindings.into_iter().map(|(name, loc)| self.declare_local(name, loc, false, None)).collect();
+        self.export_pending = export_pending;
+        let guard = if self.accept_kw(Kw::IF) { Some(self.parse_expr()?) } else { None };
+        self.expect_kw(Kw::THEN, "in match arm")?;
+        Ok((patterns, bindings, guard))
+    }
+
+    fn parse_pattern(
+        &mut self,
+        bindings: &mut Vec<(AstName, Location)>,
+        seen: &mut std::collections::HashSet<AstName, NameHash>,
+    ) -> PResult<AstPattern> {
+        let saved = self.recursion;
+        self.enter("pattern")?;
+        let result = self.parse_pattern_inner(bindings, seen);
+        self.recursion = saved;
+        result
+    }
+
+    fn parse_pattern_inner(
+        &mut self,
+        bindings: &mut Vec<(AstName, Location)>,
+        seen: &mut std::collections::HashSet<AstName, NameHash>,
+    ) -> PResult<AstPattern> {
+        match self.cur() {
+            LexemeType::Number | LexemeType::Char(b'-') => {
+                let start = self.parse_pattern_number()?;
+                let inclusive = match self.cur() {
+                    LexemeType::ConcatAssign => {
+                        self.advance();
+                        true
+                    }
+                    LexemeType::Dot2 => {
+                        self.advance();
+                        self.accept_char(b'=')
+                    }
+                    _ => return Ok(AstPattern::Literal(start)),
+                };
+                let end = self.parse_pattern_number()?;
+                if !matches!((&start, &end), (AstExpr::ConstantNumber(_), AstExpr::ConstantNumber(_))) {
+                    return self.fail(start.location(), "Range bounds must be number literals");
+                }
+                Ok(AstPattern::Range { start, end, inclusive })
+            }
+            LexemeType::Reserved(Kw::TRUE | Kw::FALSE | Kw::NIL) | LexemeType::QuotedString | LexemeType::RawString => {
+                self.parse_primary_expr().map(AstPattern::Literal)
+            }
+            LexemeType::Name => {
+                let (name, loc) = self.expect_name("in pattern")?;
+                if name.0 == "_" {
+                    return Ok(AstPattern::Wildcard);
+                }
+                let type_name = if self.accept_char(b':') {
+                    let token = self.cur_lexeme();
+                    let ty = match token.ty {
+                        LexemeType::Reserved(Kw::NIL) => Some("nil"),
+                        LexemeType::Reserved(Kw::FUNCTION) => Some("function"),
+                        LexemeType::Name => self.cur_name(),
+                        _ => None,
+                    };
+                    match ty {
+                        Some("nil" | "boolean" | "number" | "string" | "table" | "function" | "thread" | "userdata" | "buffer" | "vector") => self.advance(),
+                        _ => return self.fail(token.location, "Expected a builtin type in match pattern"),
+                    };
+                    ty
+                } else {
+                    None
+                };
+                if !seen.insert(name) {
+                    return self.fail(loc, format!("Duplicate binding '{}' in match pattern", name.0));
+                }
+                let slot = match bindings.iter().position(|&(n, _)| n == name) {
+                    Some(slot) => slot,
+                    None => {
+                        bindings.push((name, loc));
+                        bindings.len() - 1
+                    }
+                };
+                Ok(AstPattern::Bind { slot, type_name })
+            }
+            LexemeType::Char(b'{') => {
+                let open = self.cur_lexeme();
+                self.advance();
+                let mut fields = Vec::new();
+                let mut index = 1;
+                while self.cur() != LexemeType::Char(b'}') {
+                    let key = if self.cur() == LexemeType::Name && self.peek_is_equals() {
+                        let (name, _) = self.expect_name("in table pattern")?;
+                        self.advance(); // =
+                        AstPatternKey::Field(name)
+                    } else {
+                        let key = AstPatternKey::Index(index);
+                        index += 1;
+                        key
+                    };
+                    fields.push((key, self.parse_pattern(bindings, seen)?));
+                    if !self.accept_char(b',') {
+                        break;
+                    }
+                }
+                self.expect_match(b'}', &open)?;
+                Ok(AstPattern::Table(fields))
+            }
+            _ => self.fail(self.cur_lexeme().location, "Expected a match pattern"),
+        }
+    }
+
+    fn parse_pattern_number(&mut self) -> PResult<AstExpr> {
+        let sign = self.cur_lexeme().location.begin;
+        let negative = self.accept_char(b'-');
+        if self.cur() != LexemeType::Number {
+            return self.fail(self.cur_lexeme().location, "Expected a number literal in match pattern");
+        }
+        let mut number = self.parse_primary_expr()?;
+        if negative {
+            match &mut number {
+                AstExpr::ConstantNumber(n) => {
+                    n.value = -n.value;
+                    n.location.begin = sign;
+                }
+                AstExpr::ConstantInteger(n) => {
+                    n.value = n.value.wrapping_neg();
+                    n.location.begin = sign;
+                }
+                _ => unreachable!(),
+            }
+        }
+        Ok(number)
     }
 
     fn parse_if_expr(&mut self) -> PResult<AstExpr> {
@@ -3380,6 +3610,34 @@ mod tests {
         }
     }
     use super::*;
+
+    #[test]
+    fn match_is_contextual() {
+        let source = b"local match = when; match(1); when(2); return match (value) when n: number if n > 0 then n end";
+        let mut names = AstNameTable::new();
+        let parsed = parse_with_match(source, &mut names, true);
+        assert!(parsed.ok(), "{:?}", parsed.errors);
+        assert!(matches!(&*parsed.root.body[1], AstStat::Expr(_)));
+        assert!(matches!(&*parsed.root.body[2], AstStat::Expr(_)));
+        let AstStat::Return(ret) = &*parsed.root.body[3] else { panic!("expected return") };
+        let AstExpr::Match(node) = &ret.list[0] else { panic!("expected match expression") };
+        let arm = &node.arms[0];
+        assert_eq!(arm.bindings[0].name.0, "n");
+        let AstExpr::Local(result) = &arm.body else { panic!("expected local reference") };
+        assert!(Arc::ptr_eq(&result.local, &arm.bindings[0]));
+    }
+
+    #[test]
+    fn disabled_match_reports_luau_syntax_error() {
+        let source = include_bytes!("../tests/fixtures/match_disabled.luau");
+        let mut names = AstNameTable::new();
+        let parsed = parse_with_match(source, &mut names, false);
+        assert_eq!(parsed.errors.len(), 1);
+        assert_eq!(parsed.errors[0].location.begin.line, 0);
+        // Diagnostic emitted by the reference C++ CLI for the same fixture.
+        assert_eq!(parsed.errors[0].message, "Incomplete statement: expected assignment or a function call");
+        assert!(parse_with_match(source, &mut names, true).ok());
+    }
 
     fn parse_ok(src: &str) -> AstStatBlock {
         // The AST's names point into the table's storage: it must outlive

@@ -684,6 +684,7 @@ pub enum AstExpr {
     TypeAssertion(Box<AstExprTypeAssertion>),
     /// `AstExprIfElse`
     IfElse(Box<AstExprIfElse>),
+    Match(Box<AstMatch<AstExpr>>),
     /// `AstExprInterpString`
     InterpString(Box<AstExprInterpString>),
     /// `AstExprInstantiate`
@@ -714,6 +715,7 @@ impl AstExpr {
             AstExpr::Binary(n) => n.location,
             AstExpr::TypeAssertion(n) => n.location,
             AstExpr::IfElse(n) => n.location,
+            AstExpr::Match(n) => n.location,
             AstExpr::InterpString(n) => n.location,
             AstExpr::Instantiate(n) => n.location,
             AstExpr::Error(n) => n.location,
@@ -1155,6 +1157,40 @@ pub struct AstStatError {
     pub message_index: u32,
 }
 
+/// The same arm structure serves expression results and statement blocks.
+#[derive(Debug, Clone)]
+pub struct AstMatch<T> {
+    pub location: Location,
+    pub scrutinee: AstExpr,
+    pub arms: Vec<AstMatchArm<T>>,
+    pub fallback: Option<T>,
+    pub has_semicolon: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AstMatchArm<T> {
+    pub location: Location,
+    pub patterns: Vec<AstPattern>,
+    pub bindings: Vec<Arc<AstLocal>>,
+    pub guard: Option<AstExpr>,
+    pub body: T,
+}
+
+#[derive(Debug, Clone)]
+pub enum AstPattern {
+    Literal(AstExpr),
+    Range { start: AstExpr, end: AstExpr, inclusive: bool },
+    Wildcard,
+    Bind { slot: usize, type_name: Option<&'static str> },
+    Table(Vec<(AstPatternKey, AstPattern)>),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum AstPatternKey {
+    Field(AstName),
+    Index(u32),
+}
+
 /// A statement node (`AstStat` in C++ plus one enum per subclass).
 ///
 /// The C++ base-class `hasSemicolon` flag lives on every payload struct
@@ -1165,6 +1201,7 @@ pub enum AstStat {
     Block(Box<AstStatBlock>),
     /// `AstStatIf`
     If(Box<AstStatIf>),
+    Match(Box<AstMatch<AstStatBlock>>),
     /// `AstStatWhile`
     While(Box<AstStatWhile>),
     /// `AstStatRepeat`
@@ -1213,6 +1250,7 @@ impl AstStat {
         match self {
             AstStat::Block(n) => n.location,
             AstStat::If(n) => n.location,
+            AstStat::Match(n) => n.location,
             AstStat::While(n) => n.location,
             AstStat::Repeat(n) => n.location,
             AstStat::Break(n) => n.location,
@@ -1241,6 +1279,7 @@ impl AstStat {
         match self {
             AstStat::Block(n) => n.has_semicolon,
             AstStat::If(n) => n.has_semicolon,
+            AstStat::Match(n) => n.has_semicolon,
             AstStat::While(n) => n.has_semicolon,
             AstStat::Repeat(n) => n.has_semicolon,
             AstStat::Break(n) => n.has_semicolon,
@@ -1270,6 +1309,7 @@ impl AstStat {
         match self {
             AstStat::Block(n) => n.has_semicolon = value,
             AstStat::If(n) => n.has_semicolon = value,
+            AstStat::Match(n) => n.has_semicolon = value,
             AstStat::While(n) => n.has_semicolon = value,
             AstStat::Repeat(n) => n.has_semicolon = value,
             AstStat::Break(n) => n.has_semicolon = value,
@@ -1748,6 +1788,18 @@ pub trait AstVisitor {
                 self.walk_expr(&node.true_expr);
                 self.walk_expr(&node.false_expr);
             }
+            AstExpr::Match(node) => {
+                self.walk_expr(&node.scrutinee);
+                for arm in &node.arms {
+                    if let Some(guard) = &arm.guard {
+                        self.walk_expr(guard);
+                    }
+                    self.walk_expr(&arm.body);
+                }
+                if let Some(body) = &node.fallback {
+                    self.walk_expr(body);
+                }
+            }
             AstExpr::InterpString(node) => {
                 for expression in &node.expressions {
                     self.walk_expr(expression);
@@ -1787,6 +1839,18 @@ pub trait AstVisitor {
                 self.walk_block(&node.thenbody);
                 if let Some(elsebody) = &node.elsebody {
                     self.walk_stat(elsebody);
+                }
+            }
+            AstStat::Match(node) => {
+                self.walk_expr(&node.scrutinee);
+                for arm in &node.arms {
+                    if let Some(guard) = &arm.guard {
+                        self.walk_expr(guard);
+                    }
+                    self.walk_block(&arm.body);
+                }
+                if let Some(body) = &node.fallback {
+                    self.walk_block(body);
                 }
             }
             AstStat::While(node) => {

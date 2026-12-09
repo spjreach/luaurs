@@ -58,6 +58,7 @@ pub struct Lexer<'src, 'names> {
 
     skip_comments: bool,
     read_names: bool,
+    pub(crate) pattern_numbers: bool,
 
     brace_stack: Vec<BraceType>,
 }
@@ -81,6 +82,7 @@ impl<'src, 'names> Lexer<'src, 'names> {
             names,
             skip_comments: false,
             read_names: true,
+            pattern_numbers: false,
             brace_stack: Vec::new(),
         }
     }
@@ -89,6 +91,23 @@ impl<'src, 'names> Lexer<'src, 'names> {
     /// (`startPosition = {0, 0}`).
     pub fn from_source(buffer: &'src [u8], names: &'names mut AstNameTable) -> Self {
         Self::new(buffer, names, Position::new(0, 0))
+    }
+
+    /// A separate cursor for contextual-keyword probes.
+    pub(crate) fn fork<'probe>(&self, names: &'probe mut AstNameTable) -> Lexer<'src, 'probe> {
+        Lexer {
+            buffer: self.buffer,
+            offset: self.offset,
+            line: self.line,
+            line_offset: self.line_offset,
+            lexeme: self.lexeme,
+            prev_location: self.prev_location,
+            names,
+            skip_comments: self.skip_comments,
+            read_names: self.read_names,
+            pattern_numbers: self.pattern_numbers,
+            brace_stack: self.brace_stack.clone(),
+        }
     }
 
     pub fn set_skip_comments(&mut self, skip: bool) {
@@ -490,7 +509,9 @@ impl<'src, 'names> Lexer<'src, 'names> {
             self.consume();
 
             let ch = self.peekch();
-            if !(is_digit(ch) || ch == b'.' || ch == b'_') {
+            if !(is_digit(ch) || ch == b'.' || ch == b'_')
+                || (self.pattern_numbers && ch == b'.' && self.peekch_at(1) == b'.')
+            {
                 break;
             }
         }

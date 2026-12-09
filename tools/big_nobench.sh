@@ -76,7 +76,7 @@ sweep() {
         cat "$temp/result"
         return 1
     fi
-    grep -x '=== 59 passed, 0 failed ===' "$temp/result"
+    grep -xE '=== [0-9]+ passed, 0 failed ===' "$temp/result"
 }
 for hot in 56 2 1; do LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=$hot sweep; done
 LUAU_TRACE=1 LUAU_TRACE_REGS=2 sweep

@@ -72,6 +72,7 @@ pub fn copts() -> CompileOptions {
         type_info_level: if luau_common::fflags::TYPEINFO_DISABLED.get() { 0 } else { 1 },
         vector_double: false,
         classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
+        luaurs_match: luau_ast::parser::LUAURS_MATCH.get(),
         ..Default::default()
     }
 }

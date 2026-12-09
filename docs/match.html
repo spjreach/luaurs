@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Match values against patterns in luaurs.">
+<title>match · luaurs</title>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/search-index.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body data-page="match">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="match.html" aria-current="page">match</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Experimental luaurs syntax</p>
+<h1>match</h1>
+<p class="lead">Match one value against a sequence of patterns.</p></header>
+<p>This luaurs extension is off by default. Enable it with <code>--fflags=LuaursMatch=true</code> or the environment variable <code>LUAU_MATCH=1</code>.</p>
+<h2 id="expressions">Match expressions</h2>
+<pre><code class="language-luau">local size = match value
+    when 1, 2, 3 then "small"
+    when 4..=9 then "medium"
+    when { x = n } if n &gt; 10 then "big point"
+    when s: string then s:upper()
+    else "other"
+end</code></pre>
+<p>The scrutinee is evaluated once. Arms are tried in source order, and each <code>then</code> or <code>else</code> takes one expression and produces one value. When no arm matches and there is no <code>else</code>, the result is <code>nil</code>.</p>
+<p><code>match</code> starts this syntax when an expression and a complete <code>when</code> header follow it. A header consists of one or more patterns, an optional <code>if</code> guard, and <code>then</code>. Line breaks are optional. Inside a statement arm the same header marks the next arm. Both words can otherwise be used as identifiers, including in <code>local match = 1</code>, <code>match(x)</code>, and <code>t.when</code>.</p>
+<h2 id="patterns">Patterns</h2>
+<dl class="definitions">
+<dt>Literals</dt><dd>Numbers, strings, <code>true</code>, <code>false</code>, and <code>nil</code> use Luau equality.</dd>
+<dt>Alternatives</dt><dd>Commas separate alternatives, tried left to right until one succeeds. Bindings absent from the successful alternative have the value <code>nil</code>.</dd>
+<dt>Ranges</dt><dd><code>a..=b</code> includes both endpoints. <code>a..b</code> excludes the upper endpoint. Bounds are number literals and can start with <code>-</code>. Only values of type <code>number</code> match ranges.</dd>
+<dt>Wildcard and binding</dt><dd><code>_</code> matches any value. A name such as <code>n</code> also matches any value and binds it to an arm-local variable. Each name may appear once per alternative.</dd>
+<dt>Type test</dt><dd><code>n: number</code> binds the value if <code>typeof</code> reports the named type. Accepted types are <code>nil</code>, <code>boolean</code>, <code>number</code>, <code>string</code>, <code>table</code>, <code>function</code>, <code>thread</code>, <code>userdata</code>, <code>buffer</code>, and <code>vector</code>.</dd>
+<dt>Table pattern</dt><dd><code>{ x = n, y = 0 }</code> tests non-nil fields of a table, and <code>{ a, b }</code> tests indices 1 and 2. Field and index access follow normal Luau indexing, including <code>__index</code>. An array index can be matched against <code>nil</code>. Fields and indices accept nested patterns.</dd>
+</dl>
+<p>The optional guard runs after an alternative succeeds and has access to that arm’s bindings. A false or nil guard moves to the next arm. The bindings are scoped to the guard and arm body.</p>
+<h2 id="statements">Match statements</h2>
+<pre><code class="language-luau">match event
+    when { kind = "click", x = x, y = y } if x &gt; 0 then
+        recordClick(x, y)
+        redraw()
+    else
+        ignore(event)
+end</code></pre>
+<p>Each arm is a block. With no matching arm and no <code>else</code>, execution continues after <code>end</code>.</p>
+<h2 id="bytecode">Bytecode</h2>
+<p>The compiler emits existing comparison, jump, and table-access instructions. Type tests emit <code>FASTCALL1</code> for <code>typeof</code> or <code>type</code>, with the normal global fallback when the fast path is unavailable. Locals named <code>type</code> or <code>typeof</code> have no effect on these tests.</p>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>

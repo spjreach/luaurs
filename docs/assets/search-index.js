@@ -82,6 +82,11 @@ window.luaursSearch = {
     ["buffer.readf64", "buffer.readf64(b, offset): number", "buffer-readf64"],
     ["buffer.writef64", "buffer.writef64(b, offset, value): ()", "buffer-writef64"],
   ],
+  "match.html": [
+    ["match", "match value when pattern then result end", "expressions"],
+    ["when", "when pattern if guard then", "patterns"],
+    ["match statement", "match value when pattern then block end", "statements"],
+  ],
   "class.html": [
     ["class.isinstance", "class.isinstance(value, classValue): boolean", "class-isinstance"],
     ["class.classof", "class.classof(value): class?", "class-classof"],
