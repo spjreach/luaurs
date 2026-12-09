@@ -57,15 +57,22 @@
 </aside>
 <main id="main" tabindex="-1">
 <article>
-<header class="page-header">
-<p class="eyebrow">Guide</p>
-<h1>Luau in Rust</h1>
-<p class="lead">luaurs runs Luau scripts from the command line or inside a Rust application, with a default method JIT and an experimental tracing JIT.</p></header>
+<header class="page-header landing">
+<p class="eyebrow">Luau, rewritten in Rust</p>
+<h1>Fast Luau, two JITs, one Rust crate.</h1>
+<p class="lead">luaurs runs Luau scripts from the command line or inside a Rust application, with a method JIT on by default and an opt-in tracing JIT.</p>
+<div class="cta"><a class="btn primary" href="start.html">Get started <svg class="lucide arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a><a class="btn" href="embedding.html">Embed in Rust</a><a class="btn" href="https://github.com/spjreach/luaurs">GitHub</a></div>
+<ul class="badges">
+<li><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>59/59 upstream conformance tests</li>
+<li><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>Method + tracing JIT</li>
+<li><svg class="lucide" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>x86-64 Windows &amp; Linux</li>
+</ul>
+</header>
 <div class="hero">
 <h2 id="start">Run a Luau script</h2>
 <p>Build the CLI from the repository root, then run a <code>.luau</code> file.</p><pre><code class="language-sh">cargo build --release
 ./target/release/luau hello.luau</code></pre></div>
-<div class="cards"><a class="card" href="start.html"><strong>Getting started</strong><span>Build, run and configure the CLI.</span></a><a class="card" href="embedding.html"><strong>Embed in Rust</strong><span>Run code, move values and register callbacks.</span></a><a class="card" href="base.html"><strong>Library reference</strong><span>Look up globals, signatures and examples.</span></a><a class="card" href="jit.html"><strong>JIT guide</strong><span>Choose an execution mode and inspect traces.</span></a></div>
+<div class="cards"><a class="card" href="start.html"><strong>Getting started</strong><span>Build, run and configure the CLI.</span></a><a class="card" href="embedding.html"><strong>Embed in Rust</strong><span>Run code, move values and register callbacks.</span></a><a class="card" href="base.html"><strong>Library reference</strong><span>Look up globals, signatures and examples.</span></a><a class="card" href="jit.html"><strong>JIT guide</strong><span>Choose an execution mode and inspect traces.</span></a><a class="card" href="match.html"><strong>match (experimental)</strong><span>Rust-style pattern matching, behind a flag.</span></a><a class="card" href="extensions.html"><strong>Extensions</strong><span>task, Signal, Regex, integer and more.</span></a></div>
 <h2 id="compatibility">Luau compatibility</h2>
 <p>luaurs is a Rust port of the Luau language runtime used by Roblox. It includes a lexer and parser, bytecode compiler, VM, standard libraries and two native execution tiers. The project’s README reports passing all 59 upstream conformance tests with method code generation on and off, and byte-for-byte agreement with C++ Luau for the bytecode comparison. Luau’s type checker, linter and autocomplete are still outside the port. Type annotations parse and compile.</p>
 <h2 id="performance">Performance</h2>
@@ -73,7 +80,7 @@
 <div class="stat"><strong>164 / 217</strong><span>benchmark rows faster than C++ Luau</span></div>
 <div class="stat"><strong>0.77×</strong><span>geometric mean of C++ execution time</span></div>
 <div class="stat"><strong>184 / 217</strong><span>rows within 3% of C++ time or faster</span></div></div>
-<p>The README compares the luaurs method JIT with C++ Luau’s <code>--codegen</code> on the same Windows x64 machine, taking the best of three runs per benchmark. The size of the difference varies by workload. Tracing was faster than both C++ Luau and LuaJIT on six shootout programs in the README’s December 2026 run. The broader run recorded in <code>TODO.md</code> also found slowdowns and correctness failures, so tracing remains opt-in.</p>
+<p>The README compares the luaurs method JIT with C++ Luau’s <code>--codegen</code> on the same Windows x64 machine, taking the best of three runs per benchmark. The size of the difference varies by workload. Tracing was faster than both C++ Luau and LuaJIT on six shootout programs in the README’s December 2026 run. Across all 188 benchmark rows the tracing JIT averages 0.70× the method JIT’s time and runs every benchmark program correctly, but some rows are slower, so it remains opt-in (see <code>TODO.md</code>).</p>
 <p>luaurs and the upstream Luau materials in this repository use the MIT license. See <code>LICENSE</code> and <code>tests/LUAU_LICENSE.txt</code>.</p>
 </article>
 <footer>luaurs documentation</footer>
