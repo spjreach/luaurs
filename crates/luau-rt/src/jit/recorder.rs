@@ -2084,6 +2084,15 @@ impl Recorder {
         if bfid == B::Setmetatable as u8 {
             self.mm_store_ok(Some(args[0]))?;
         }
+        if bfid == B::Tostring as u8 && nres == 0 && nargs == 1 && (matches!(self.b.trace.ty(args[0]), IrType::Nil | IrType::Boolean | IrType::Number) || (self.b.trace.ty(args[0]) == IrType::String && string_tostring_fixed(self.l))) {
+            // tostring of nil, a boolean or a number (no __tostring: Lua
+            // code can't give their types a metatable), result unused:
+            // nothing to do (the builtin succeeds and skips the CALL).
+            // Strings too while their metatable is read-only without one
+            self.guard_safeenv(clr);
+            self.pending = Some((None, 0, call_at as u32 + 1, false));
+            return Ok(());
+        }
         if nargs >= 1 && (nres == 1 || nres == -1) && math1_supported(bfid) && self.b.trace.ty(args[0]) == IrType::Number {
             // sqrt / floor / ceil / abs of a number: inline (the builtin
             // succeeds with one result and skips the CALL)
@@ -4087,6 +4096,23 @@ pub(crate) fn set_snapshot(op: &mut Op, s: SnapId) {
         | UStore { snap, .. } => *snap = s,
         _ => {}
     }
+}
+
+/// The string metatable can't run a `__tostring`: none, or read-only (it
+/// stays so) without one (the CLI and `luaL_sandbox` freeze it).
+unsafe fn string_tostring_fixed(l: *mut lua_State) -> bool {
+    if l.is_null() {
+        return false;
+    }
+    let mt = (*(*l).global).mt[LUA_TSTRING as usize];
+    if mt.is_null() {
+        return true;
+    }
+    if (*mt).readonly == 0 {
+        return false;
+    }
+    let key = crate::lstring::luaS_newlstr(l, b"__tostring");
+    (*crate::ltable::luaH_getstr(mt, key)).tt == LUA_TNIL
 }
 
 /// The fast builtin a standard library C function corresponds to (found by
