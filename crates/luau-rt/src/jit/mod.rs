@@ -155,6 +155,8 @@ pub fn forget_proto(p: *mut Proto) {
     if let Some(cache) = PROTO_ANALYSIS.get() {
         cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&(p as usize));
     }
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+    let _ = LIVENESS.try_with(|c| c.borrow_mut().remove(&(p as usize)));
     if !state::trace_enabled() {
         return;
     }
@@ -170,6 +172,9 @@ pub fn forget_proto(p: *mut Proto) {
                 s.remove_root(k);
             }
         }
+        // (also keyed by the function's address)
+        s.no_int.retain(|&(q, _), _| q != p as usize);
+        s.link_cells.retain(|&(q, _), _| q != p as usize);
         s.hot.forget_proto(p);
     });
 }
@@ -715,16 +720,22 @@ fn finish_trace(mut t: trace::Trace, id: trace::TraceId, header: u32, proto: *mu
     });
 }
 
+thread_local! {
+    /// `liveness` per function (by its address: `forget_proto` drops the
+    /// entry, or a later function allocated there would get it - a state
+    /// run at -O0, closed, then one at -O2 got the -O0 code's liveness and
+    /// its traces dropped a live register)
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+    static LIVENESS: std::cell::RefCell<state::HashMap<usize, Option<std::rc::Rc<Vec<crate::codegen::live::Mask>>>>> = std::cell::RefCell::new(state::HashMap::default());
+}
+
 /// Register liveness of `p`'s bytecode (cached per function; None: not
 /// known). Registers captured by reference count as always live (other
 /// functions read them through their upvalues).
 #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 fn liveness(p: *mut Proto) -> Option<std::rc::Rc<Vec<crate::codegen::live::Mask>>> {
     use luau_common::bytecode::{get_op_length, Opcode as O};
-    thread_local! {
-        static CACHE: std::cell::RefCell<state::HashMap<usize, Option<std::rc::Rc<Vec<crate::codegen::live::Mask>>>>> = std::cell::RefCell::new(state::HashMap::default());
-    }
-    if let Some(v) = CACHE.with(|c| c.borrow().get(&(p as usize)).cloned()) {
+    if let Some(v) = LIVENESS.with(|c| c.borrow().get(&(p as usize)).cloned()) {
         return v;
     }
     let r = unsafe {
@@ -751,7 +762,7 @@ fn liveness(p: *mut Proto) -> Option<std::rc::Rc<Vec<crate::codegen::live::Mask>
         }
         if ok { crate::codegen::live::analyze(code, n, &starts, &always).map(std::rc::Rc::new) } else { None }
     };
-    CACHE.with(|c| c.borrow_mut().insert(p as usize, r.clone()));
+    LIVENESS.with(|c| c.borrow_mut().insert(p as usize, r.clone()));
     r
 }
 
