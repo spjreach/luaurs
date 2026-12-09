@@ -2934,14 +2934,21 @@ impl Recorder {
             self.b.emit(Op::Guard { cmp: Cmp::Eq, a: cnt, b: k, snap }, IrType::Nil);
             self.set_top(Some(off + a + count));
         }
-        for j in 0..count {
-            slots.push(off + a + j);
-        }
+        // the results are read where used (`read` in reload mode: SReload,
+        // guarded): results nothing reads cost nothing
+        // (`consume(table.unpack(t))`: ten guarded loads). The slots the
+        // trace knew are read again now: that makes them written after the
+        // call, so values carried around the loop get their PHIs (`s` in
+        // `s = s + t[1]; rawset(t, 1, ...)`: tools/tc/ccallmut.lua)
+        let results: Vec<usize> = (0..count).map(|j| off + a + j).filter(|s| !slots.contains(s)).collect();
         slots.sort_unstable();
         slots.dedup();
         self.b.reload = true;
         let saved = self.b.off;
         self.b.off = 0;
+        for &s in &results {
+            self.b.forget_slot(s);
+        }
         for s in slots {
             let tv = self.root_base.add(s);
             let Some(ty) = IrType::of_tag((*tv).tt) else {
