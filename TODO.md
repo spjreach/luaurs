@@ -93,6 +93,12 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 - [x] [sol] **FFlags docs** (asked by the owner, 2026-12-12). [FFlags reference](docs/fflags.html) covers all 105 registered flags, with CLI, Rust and environment precedence. Linked from the README and all 25 docs navigation menus. Refresh or check the table with `tools/gen_fflags_docs.py`.
 - [x] [sol] tuning-sweep: measured 235 scores over three pairs. The best screened profile failed the corpus regression and correctness checks, so the registry defaults are retained. See `tools/sweep_flags.py`.
 
+## Round 5 (2026-12-12): owner requests
+
+- [x] [Claude] **`fs` library** (asked by the owner): native `fs` global named after Lune's (readFile/readFileBuffer/writeFile/appendFile, readDir/writeDir, removeFile/removeDir, isFile/isDir/exists, metadata, move/copy, cwd). Opened by the CLI; in the Rust crate only with `Options::fs_library` (off by default). `docs/fs.html`, tests in `tests/jit/fs_lib.lua` and the embedding tests.
+- [x] [Claude] **Docs restyle** (asked by the owner): dark by default, near-black neutral surfaces, hairline borders, one blue accent (in the spirit of Starlight / Mintlify docs); no gradients or aurora. Same markup.
+- [x] [Claude] Tried and dropped (no gain, measured): a full-width per-site `GETGLOBAL` cache in the method JIT for big global tables (`air` 1054 vs 1028 ms, within noise; sol's interpreter-side fix for the same misses is kept), and a generation counter in trace CSE (see section 2).
+
 ## 1. Release and docs
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
