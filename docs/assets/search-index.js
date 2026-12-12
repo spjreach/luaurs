@@ -1,5 +1,11 @@
 // Offline search entries for page headings and API signatures.
 window.luaursSearch = {
+  "fflags.html": [
+    ["Command line", "--fflags --fflags-list", "command-line"],
+    ["Rust embedding", "luaurs::set_fflag", "rust"],
+    ["Environment and precedence", "LUAU_* aliases", "environment"],
+    ["Flag registry", "feature tuning debug defaults", "registry"],
+  ],
   "architecture.html": [
     ["Workspace crates", "architecture", "workspace"],
     ["Execution pipeline", "architecture", "pipeline"],

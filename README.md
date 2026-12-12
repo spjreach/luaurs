@@ -155,6 +155,13 @@ cargo build --release
 It takes the same flags as the C++ `luau` tool: `-O0..2`, `-g0..2`, `--codegen`,
 `--no-codegen`, `--profile`, `--coverage`, `-a` for script arguments, and so on.
 
+### Fast flags
+
+Use `luau --fflags-list` to see the registered flags and
+`--fflags=Name=value,OtherName=value` to set them. The
+[FFlags reference](docs/fflags.html) covers defaults, legacy environment aliases
+and configuration through the Rust embedding API.
+
 ## Using it from Rust
 
 **Toolchain note:** this crate currently requires nightly Rust because `luau-rt` uses the

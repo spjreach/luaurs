@@ -25,6 +25,7 @@
 <a href="start.html">Getting started</a>
 <a href="embedding.html">Embedding in Rust</a>
 <a href="jit.html">JIT guide</a>
+<a href="fflags.html">FFlags</a>
 <a href="architecture.html">Architecture</a>
 <a href="contributing.html">Testing &amp; contributing</a>
 </section>
@@ -72,7 +73,7 @@
 <h2 id="start">Run a Luau script</h2>
 <p>Build the CLI from the repository root, then run a <code>.luau</code> file.</p><pre><code class="language-sh">cargo build --release
 ./target/release/luau hello.luau</code></pre></div>
-<div class="cards"><a class="card" href="start.html"><strong>Getting started</strong><span>Build, run and configure the CLI.</span></a><a class="card" href="embedding.html"><strong>Embed in Rust</strong><span>Run code, move values and register callbacks.</span></a><a class="card" href="base.html"><strong>Library reference</strong><span>Look up globals, signatures and examples.</span></a><a class="card" href="jit.html"><strong>JIT guide</strong><span>Choose an execution mode and inspect traces.</span></a><a class="card" href="match.html"><strong>match (experimental)</strong><span>Rust-style pattern matching, behind a flag.</span></a><a class="card" href="extensions.html"><strong>Extensions</strong><span>task, Signal, Regex, integer and more.</span></a></div>
+<div class="cards"><a class="card" href="start.html"><strong>Getting started</strong><span>Build, run and configure the CLI.</span></a><a class="card" href="embedding.html"><strong>Embed in Rust</strong><span>Run code, move values and register callbacks.</span></a><a class="card" href="base.html"><strong>Library reference</strong><span>Look up globals, signatures and examples.</span></a><a class="card" href="jit.html"><strong>JIT guide</strong><span>Choose an execution mode and inspect traces.</span></a><a class="card" href="fflags.html"><strong>FFlags</strong><span>Look up fast flags and their defaults.</span></a><a class="card" href="match.html"><strong>match (experimental)</strong><span>Rust-style pattern matching, behind a flag.</span></a><a class="card" href="extensions.html"><strong>Extensions</strong><span>task, Signal, Regex, integer and more.</span></a></div>
 <h2 id="compatibility">Luau compatibility</h2>
 <p>luaurs is a Rust port of the Luau language runtime used by Roblox. It includes a lexer and parser, bytecode compiler, VM, standard libraries and two native execution tiers. The project’s README reports passing all 59 upstream conformance tests with method code generation on and off, and byte-for-byte agreement with C++ Luau for the bytecode comparison. Luau’s type checker, linter and autocomplete are still outside the port. Type annotations parse and compile.</p>
 <h2 id="performance">Performance</h2>

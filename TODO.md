@@ -90,7 +90,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
     - method JIT: `CARRY_MAX` (6 xmm), `CARRY_MAX_G` (3), inlining limits, `CARRY_TRIES`, `MAX_RECOMPILES`;
     - GC pacing (goal, step size), defaults exactly C++'s (`collectgarbage("count")` must match).
   - No new on/off switches for optimizations beyond debug: every switch is a code path the suite can't cover in all combinations. The suite runs the defaults plus a few stress settings.
-- [ ] [sol] **FFlags docs** (asked by the owner, 2026-12-12): `docs/fflags.html` listing every flag in the registry (name, type, default, class, behaviour-changing or not, `LUAU_*` alias, what it does), generated from the registry so it stays in sync, plus how to set flags (`--fflags=`, `--fflags-list`, `luaurs::set_fflag`, aliases, precedence). Linked from the README and the docs nav.
+- [x] [sol] **FFlags docs** (asked by the owner, 2026-12-12). [FFlags reference](docs/fflags.html) covers all 105 registered flags, with CLI, Rust and environment precedence. Linked from the README and all 25 docs navigation menus. Refresh or check the table with `tools/gen_fflags_docs.py`.
 - [x] [sol] tuning-sweep: measured 235 scores over three pairs. The best screened profile failed the corpus regression and correctness checks, so the registry defaults are retained. See `tools/sweep_flags.py`.
 
 ## 1. Release and docs

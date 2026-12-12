@@ -46,7 +46,8 @@
     `<svg class="lucide ${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   const PAGE_ICONS = {
     'index.html': 'bookOpen', 'start.html': 'rocket', 'embedding.html': 'package', 'jit.html': 'zap',
-    'architecture.html': 'layers', 'contributing.html': 'flask', 'base.html': 'globe', 'string.html': 'type',
+    'fflags.html': 'gauge', 'architecture.html': 'layers', 'contributing.html': 'flask',
+    'base.html': 'globe', 'string.html': 'type',
     'table.html': 'table', 'math.html': 'sigma', 'bit32.html': 'binary', 'buffer.html': 'database',
     'coroutine.html': 'repeat', 'utf8.html': 'languages', 'os.html': 'monitor', 'debug.html': 'bug',
     'vector.html': 'axis3d', 'extensions.html': 'puzzle', 'integer.html': 'hash', 'class.html': 'box',

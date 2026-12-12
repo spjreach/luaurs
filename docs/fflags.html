@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Configure language features, JIT tuning and diagnostics.">
+<title>FFlags · luaurs</title>
+<link rel="stylesheet" href="assets/style.css?v=ea77e97d">
+<script src="assets/search-index.js?v=ea77e97d" defer></script>
+<script src="assets/site.js?v=ea77e97d" defer></script>
+</head>
+<body data-page="fflags">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="fflags.html" aria-current="page">FFlags</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="match.html">match</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">Guide</p>
+<h1>FFlags</h1>
+<p class="lead">Configure language features, JIT tuning and diagnostics.</p></header>
+<h2 id="command-line">Command line</h2>
+<p>Pass <code>--fflags=Name=value,OtherName=value</code> before <code>--program-args</code>. Names are case-sensitive. Booleans accept <code>true</code> or <code>1</code> and <code>false</code> or <code>0</code>. The CLI ignores unrecognized names so the same list can be passed to C++ Luau. A recognized name with an invalid value produces an error.</p>
+<pre><code class="language-sh">luau --fflags=TRACE=true,HOTLOOP=32 script.luau
+luau --fflags-list</code></pre>
+<p><code>--fflags-list</code> prints the registered names, classes, built-in defaults and descriptions. Both options are also available in <code>luau-compile</code>.</p>
+<h2 id="rust">Rust embedding</h2>
+<p>Call <code>luaurs::set_fflag(name, value)</code> before creating a state or compiling code. Flags are process-wide. The API returns an error for an unknown name or invalid value.</p>
+<pre><code class="language-rust">luaurs::set_fflag("LuaursMatch", "true").expect("set LuaursMatch");
+let lua = luaurs::Luau::new();</code></pre>
+<h2 id="environment">Environment and precedence</h2>
+<p>At initialization the registry reads the <code>LUAU_*</code> aliases once. An explicit CLI or Rust setting overrides the environment value, which overrides the built-in default. If you set a flag multiple times during startup, the last setting wins. Use canonical names in explicit settings, especially <code>CODEGEN_DISABLED</code> to override <code>LUAU_CODEGEN=0</code>. On supported platforms the CLI enables the method JIT by default, and <code>--no-codegen</code> disables that tier.</p>
+<p>The table shows when a legacy boolean alias enables its flag. Numeric aliases take the flag’s numeric value, with one exception. <code>LUAU_TRACE_LOG</code> uses level 0 for <code>0</code>, level 2 for <code>2</code> and level 1 for any other set value. Text aliases pass through their text.</p>
+<h2 id="registry">Flag registry</h2>
+<p>Feature flags control language or library behavior. Tuning flags adjust compilation, execution or garbage collection. Debug flags provide diagnostics and stress options. The behavior column records observable effects on scripts or compiled bytecode. Diagnostics can also write logs and dumps, and JIT settings can affect timing.</p>
+<p>The table is generated from <code>FLAGS</code> in <code>crates/luau-common/src/fflags.rs</code>. After editing the registry, run <code>python tools/gen_fflags_docs.py</code> from the repository root. Add <code>--check</code> to check that the table is current.</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="registry">
+<table aria-labelledby="registry">
+<thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Class</th><th scope="col">Changes behavior</th><th scope="col">Legacy alias</th><th scope="col">Description</th></tr></thead>
+<tbody>
+<!-- BEGIN GENERATED FLAGS -->
+<tr id="debugluauuserdefinedclasses"><th scope="row"><code>DebugLuauUserDefinedClasses</code></th><td>bool</td><td><code>false</code></td><td>feature</td><td>Yes</td><td>—</td><td>Enable user-defined classes in parsing, bytecode and the VM</td></tr>
+<tr id="luaursmatch"><th scope="row"><code>LuaursMatch</code></th><td>bool</td><td><code>false</code></td><td>feature</td><td>Yes</td><td><code>LUAU_MATCH</code> (enabled when set to 1)</td><td>Enable experimental match expressions and statements</td></tr>
+<tr id="fixmathnoiseprecision"><th scope="row"><code>FixMathNoisePrecision</code></th><td>bool</td><td><code>false</code></td><td>feature</td><td>Yes</td><td>—</td><td>Reduce the inputs to math.noise to its periodic domain</td></tr>
+<tr id="hotloop"><th scope="row"><code>HOTLOOP</code></th><td>int</td><td><code>56</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE_HOTLOOP</code></td><td>Loop back-edge count required to start a trace</td></tr>
+<tr id="hotexit"><th scope="row"><code>HOTEXIT</code></th><td>int</td><td><code>10</code></td><td>tuning</td><td>No</td><td>—</td><td>Side exits required to start a side trace</td></tr>
+<tr id="exit_storm_limit"><th scope="row"><code>EXIT_STORM_LIMIT</code></th><td>int</td><td><code>16</code></td><td>tuning</td><td>No</td><td>—</td><td>Short exits required to re-record a trace</td></tr>
+<tr id="large_storm_trace"><th scope="row"><code>LARGE_STORM_TRACE</code></th><td>int</td><td><code>1024</code></td><td>tuning</td><td>No</td><td>—</td><td>IR size above which an exit storm can flush a root trace</td></tr>
+<tr id="max_side_traces"><th scope="row"><code>MAX_SIDE_TRACES</code></th><td>int</td><td><code>256</code></td><td>tuning</td><td>No</td><td>—</td><td>Side-recording limit per root trace</td></tr>
+<tr id="max_side_traces_reduced"><th scope="row"><code>MAX_SIDE_TRACES_REDUCED</code></th><td>int</td><td><code>64</code></td><td>tuning</td><td>No</td><td>—</td><td>Side-recording limit when TRACE_SIDES64 is enabled</td></tr>
+<tr id="max_trace_len"><th scope="row"><code>MAX_TRACE_LEN</code></th><td>int</td><td><code>4000</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE_MAXLEN</code></td><td>Maximum recorded IR instruction count</td></tr>
+<tr id="max_traces"><th scope="row"><code>MAX_TRACES</code></th><td>int</td><td><code>1000</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum number of traces allowed before recording a root</td></tr>
+<tr id="trace_max_inline_depth"><th scope="row"><code>TRACE_MAX_INLINE_DEPTH</code></th><td>int</td><td><code>6</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum trace recorder inlining depth</td></tr>
+<tr id="carry_max"><th scope="row"><code>CARRY_MAX</code></th><td>int</td><td><code>6</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum carried XMM registers per method JIT loop</td></tr>
+<tr id="carry_max_g"><th scope="row"><code>CARRY_MAX_G</code></th><td>int</td><td><code>3</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum carried general-purpose registers per method JIT loop</td></tr>
+<tr id="carry_tries"><th scope="row"><code>CARRY_TRIES</code></th><td>int</td><td><code>4</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum carry recompiles per loop</td></tr>
+<tr id="max_recompiles"><th scope="row"><code>MAX_RECOMPILES</code></th><td>int</td><td><code>24</code></td><td>tuning</td><td>No</td><td>—</td><td>Maximum feedback recompiles per function</td></tr>
+<tr id="inline_threshold"><th scope="row"><code>INLINE_THRESHOLD</code></th><td>int</td><td><code>25</code></td><td>tuning</td><td>Yes (bytecode and call frames)</td><td>—</td><td>Bytecode compiler inlining cost threshold</td></tr>
+<tr id="inline_threshold_max_boost"><th scope="row"><code>INLINE_THRESHOLD_MAX_BOOST</code></th><td>int</td><td><code>300</code></td><td>tuning</td><td>Yes (bytecode and call frames)</td><td>—</td><td>Maximum call-site boost to the bytecode inlining threshold</td></tr>
+<tr id="inline_depth"><th scope="row"><code>INLINE_DEPTH</code></th><td>int</td><td><code>5</code></td><td>tuning</td><td>Yes (bytecode and call frames)</td><td>—</td><td>Maximum bytecode compiler inlining depth</td></tr>
+<tr id="gc_goal"><th scope="row"><code>GC_GOAL</code></th><td>int</td><td><code>200</code></td><td>tuning</td><td>Yes (GC timing and heap usage)</td><td>—</td><td>Target heap size as a percentage of live heap size</td></tr>
+<tr id="gc_step_size"><th scope="row"><code>GC_STEP_SIZE</code></th><td>int</td><td><code>1</code></td><td>tuning</td><td>Yes (GC timing and heap usage)</td><td>—</td><td>Allocation interval between GC steps in KiB</td></tr>
+<tr id="trace_tick"><th scope="row"><code>TRACE_TICK</code></th><td>int</td><td><code>16</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE_TICK</code></td><td>Threaded interpreter back-edge sampling interval</td></tr>
+<tr id="trace_regs"><th scope="row"><code>TRACE_REGS</code></th><td>int</td><td><code>usize::MAX</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE_REGS</code></td><td>Register allocation limit for trace spill testing</td></tr>
+<tr id="trace_log"><th scope="row"><code>TRACE_LOG</code></th><td>int</td><td><code>0</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_LOG</code></td><td>Trace event log level (0 off, 1 events, 2 with abort reasons)</td></tr>
+<tr id="codegen_off"><th scope="row"><code>CODEGEN_OFF</code></th><td>int</td><td><code>0</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_OFF</code></td><td>Bitmask of method JIT code generation features to disable</td></tr>
+<tr id="trace_shorttrip"><th scope="row"><code>TRACE_SHORTTRIP</code></th><td>float</td><td><code>32.0</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE_SHORTTRIP</code></td><td>Minimum remaining loop iterations for trace entry</td></tr>
+<tr id="trace"><th scope="row"><code>TRACE</code></th><td>bool</td><td><code>false</code></td><td>tuning</td><td>No</td><td><code>LUAU_TRACE</code> (enabled unless set to 0)</td><td>Enable the tracing JIT</td></tr>
+<tr id="trace_time"><th scope="row"><code>TRACE_TIME</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_TIME</code> (when set)</td><td>Report time spent building traces</td></tr>
+<tr id="trace_count"><th scope="row"><code>TRACE_COUNT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_COUNT</code> (when set)</td><td>Collect trace-entry and iteration counts</td></tr>
+<tr id="trace_nothreaded"><th scope="row"><code>TRACE_NOTHREADED</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTHREADED</code> (when set)</td><td>Skip enabling threaded interpreter back-edge hooks on VM entry</td></tr>
+<tr id="trace_threaded"><th scope="row"><code>TRACE_THREADED</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_THREADED</code> (when set)</td><td>Force the threaded interpreter when tracing</td></tr>
+<tr id="trace_nosink"><th scope="row"><code>TRACE_NOSINK</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSINK</code> (when set)</td><td>Disable trace allocation sinking</td></tr>
+<tr id="trace_noredundant"><th scope="row"><code>TRACE_NOREDUNDANT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOREDUNDANT</code> (when set)</td><td>Disable trace redundant load elimination</td></tr>
+<tr id="trace_nohoistg"><th scope="row"><code>TRACE_NOHOISTG</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOHOISTG</code> (when set)</td><td>Disable trace guard hoisting</td></tr>
+<tr id="codegen_eager"><th scope="row"><code>CODEGEN_EAGER</code></th><td>bool</td><td><code>false</code></td><td>tuning</td><td>No</td><td><code>LUAU_CODEGEN_EAGER</code> (enabled when set to 1)</td><td>Compile all nested functions eagerly</td></tr>
+<tr id="codegen_nolive"><th scope="row"><code>CODEGEN_NOLIVE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_NOLIVE</code> (when set)</td><td>Disable method JIT liveness information</td></tr>
+<tr id="dbg_carry"><th scope="row"><code>DBG_CARRY</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_DBG_CARRY</code> (when set)</td><td>Print method JIT register carry plans</td></tr>
+<tr id="codegen_stats"><th scope="row"><code>CODEGEN_STATS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_STATS</code> (when set)</td><td>Print method JIT compilation statistics</td></tr>
+<tr id="codegen"><th scope="row"><code>CODEGEN</code></th><td>bool</td><td><code>false</code></td><td>tuning</td><td>No</td><td><code>LUAU_CODEGEN</code> (enabled when set to 1)</td><td>Request native code for each chunk</td></tr>
+<tr id="codegen_disabled"><th scope="row"><code>CODEGEN_DISABLED</code></th><td>bool</td><td><code>false</code></td><td>tuning</td><td>No</td><td><code>LUAU_CODEGEN</code> (enabled when set to 0)</td><td>Force the interpreter at CLI startup</td></tr>
+<tr id="typeinfo_disabled"><th scope="row"><code>TYPEINFO_DISABLED</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>Yes (bytecode metadata)</td><td><code>LUAU_TYPEINFO</code> (enabled when set to 0)</td><td>Suppress bytecode type information</td></tr>
+<tr id="compile_time"><th scope="row"><code>COMPILE_TIME</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_COMPILE_TIME</code> (when set)</td><td>Report bytecode compilation time</td></tr>
+<tr id="trace_addr"><th scope="row"><code>TRACE_ADDR</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_ADDR</code> (when set)</td><td>Print native trace address ranges</td></tr>
+<tr id="trace_bodydbg"><th scope="row"><code>TRACE_BODYDBG</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_BODYDBG</code> (when set)</td><td>Print body re-entry diagnostics</td></tr>
+<tr id="trace_brselect"><th scope="row"><code>TRACE_BRSELECT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_BRSELECT</code> (when set)</td><td>Use branches for selects</td></tr>
+<tr id="trace_cycles"><th scope="row"><code>TRACE_CYCLES</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_CYCLES</code> (when set)</td><td>Use cycle-based trace heuristics</td></tr>
+<tr id="trace_dump_raw"><th scope="row"><code>TRACE_DUMP_RAW</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_DUMP_RAW</code> (when set)</td><td>Dump traces with raw recording identifiers</td></tr>
+<tr id="trace_fbdbg"><th scope="row"><code>TRACE_FBDBG</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_FBDBG</code> (when set)</td><td>Print trace fallback diagnostics</td></tr>
+<tr id="trace_homes"><th scope="row"><code>TRACE_HOMES</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_HOMES</code> (when set)</td><td>Print register homes</td></tr>
+<tr id="trace_inhdbg"><th scope="row"><code>TRACE_INHDBG</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_INHDBG</code> (when set)</td><td>Print register inheritance diagnostics</td></tr>
+<tr id="trace_metamem"><th scope="row"><code>TRACE_METAMEM</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_METAMEM</code> (when set)</td><td>Include metatable operations in trace memory analysis</td></tr>
+<tr id="trace_noabc"><th scope="row"><code>TRACE_NOABC</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOABC</code> (when set)</td><td>Disable array bounds check elimination</td></tr>
+<tr id="trace_noamiss"><th scope="row"><code>TRACE_NOAMISS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOAMISS</code> (when set)</td><td>Disable array-miss specialization</td></tr>
+<tr id="trace_noareffuse"><th scope="row"><code>TRACE_NOAREFFUSE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOAREFFUSE</code> (when set)</td><td>Disable array reference fusion</td></tr>
+<tr id="trace_noassert"><th scope="row"><code>TRACE_NOASSERT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOASSERT</code> (when set)</td><td>Disable assert inlining</td></tr>
+<tr id="trace_noavx"><th scope="row"><code>TRACE_NOAVX</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOAVX</code> (when set)</td><td>Disable AVX code generation</td></tr>
+<tr id="trace_nobody"><th scope="row"><code>TRACE_NOBODY</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOBODY</code> (when set)</td><td>Disable body re-entry</td></tr>
+<tr id="trace_nochain"><th scope="row"><code>TRACE_NOCHAIN</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOCHAIN</code> (when set)</td><td>Disable side trace chaining</td></tr>
+<tr id="trace_nodownrec"><th scope="row"><code>TRACE_NODOWNREC</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NODOWNREC</code> (when set)</td><td>Disable down-recursion recording</td></tr>
+<tr id="trace_nofastret"><th scope="row"><code>TRACE_NOFASTRET</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOFASTRET</code> (when set)</td><td>Disable fast trace returns</td></tr>
+<tr id="trace_nohmisshoist"><th scope="row"><code>TRACE_NOHMISSHOIST</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOHMISSHOIST</code> (when set)</td><td>Disable hash-miss hoisting</td></tr>
+<tr id="trace_nohnextinline"><th scope="row"><code>TRACE_NOHNEXTINLINE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOHNEXTINLINE</code> (when set)</td><td>Disable hash iteration inlining</td></tr>
+<tr id="trace_nohpairs"><th scope="row"><code>TRACE_NOHPAIRS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOHPAIRS</code> (when set)</td><td>Disable recording hash iteration</td></tr>
+<tr id="trace_noictl"><th scope="row"><code>TRACE_NOICTL</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOICTL</code> (when set)</td><td>Disable integer loop control</td></tr>
+<tr id="trace_noifconv"><th scope="row"><code>TRACE_NOIFCONV</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOIFCONV</code> (when set)</td><td>Disable if-conversion</td></tr>
+<tr id="trace_noinherit"><th scope="row"><code>TRACE_NOINHERIT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINHERIT</code> (when set)</td><td>Disable inherited register layouts</td></tr>
+<tr id="trace_noinlinecache"><th scope="row"><code>TRACE_NOINLINECACHE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINLINECACHE</code> (when set)</td><td>Disable inline caches</td></tr>
+<tr id="trace_noinlineloops"><th scope="row"><code>TRACE_NOINLINELOOPS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINLINELOOPS</code> (when set)</td><td>Disallow loops in inlined calls</td></tr>
+<tr id="trace_noinnerfirst"><th scope="row"><code>TRACE_NOINNERFIRST</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINNERFIRST</code> (when set)</td><td>Disable recording inner loops first</td></tr>
+<tr id="trace_noinsertinline"><th scope="row"><code>TRACE_NOINSERTINLINE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINSERTINLINE</code> (when set)</td><td>Disable table.insert inlining</td></tr>
+<tr id="trace_nointind"><th scope="row"><code>TRACE_NOINTIND</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOINTIND</code> (when set)</td><td>Disable integer induction variables</td></tr>
+<tr id="trace_noknown"><th scope="row"><code>TRACE_NOKNOWN</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOKNOWN</code> (when set)</td><td>Disable known-value tracking</td></tr>
+<tr id="trace_nolastiter"><th scope="row"><code>TRACE_NOLASTITER</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOLASTITER</code> (when set)</td><td>Disable last-iteration recording shortcuts</td></tr>
+<tr id="trace_noleaftostring"><th scope="row"><code>TRACE_NOLEAFTOSTRING</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOLEAFTOSTRING</code> (when set)</td><td>Disable tostring leaf calls</td></tr>
+<tr id="trace_nomemkeys"><th scope="row"><code>TRACE_NOMEMKEYS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOMEMKEYS</code> (when set)</td><td>Disable keyed memory analysis</td></tr>
+<tr id="trace_nomodphi"><th scope="row"><code>TRACE_NOMODPHI</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOMODPHI</code> (when set)</td><td>Disable modular phi narrowing</td></tr>
+<tr id="trace_noprune"><th scope="row"><code>TRACE_NOPRUNE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOPRUNE</code> (when set)</td><td>Disable trace snapshot pruning</td></tr>
+<tr id="trace_norandom"><th scope="row"><code>TRACE_NORANDOM</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NORANDOM</code> (when set)</td><td>Disable math.random inlining</td></tr>
+<tr id="trace_norecinline"><th scope="row"><code>TRACE_NORECINLINE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NORECINLINE</code> (when set)</td><td>Disable recursive call inlining</td></tr>
+<tr id="trace_noregentry"><th scope="row"><code>TRACE_NOREGENTRY</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOREGENTRY</code> (when set)</td><td>Disable register entry</td></tr>
+<tr id="trace_nosharedexit"><th scope="row"><code>TRACE_NOSHAREDEXIT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSHAREDEXIT</code> (when set)</td><td>Disable shared exit stubs</td></tr>
+<tr id="trace_keepbuiltins"><th scope="row"><code>TRACE_KEEPBUILTINS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_KEEPBUILTINS</code> (when set)</td><td>Trace loops that call bit32/integer/buffer/vector builtins (as calls) instead of leaving them to the method JIT</td></tr>
+<tr id="trace_gcexit"><th scope="row"><code>TRACE_GCEXIT</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_GCEXIT</code> (enabled when set to 1)</td><td>Stress: traces that allocate take their GC exit at every back edge</td></tr>
+<tr id="trace_noside"><th scope="row"><code>TRACE_NOSIDE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSIDE</code> (when set)</td><td>Disable side tracing</td></tr>
+<tr id="trace_nostrbyte"><th scope="row"><code>TRACE_NOSTRBYTE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSTRBYTE</code> (when set)</td><td>Disable string.byte inlining</td></tr>
+<tr id="trace_nostrget"><th scope="row"><code>TRACE_NOSTRGET</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSTRGET</code> (when set)</td><td>Disable string key lookup specialization</td></tr>
+<tr id="trace_nostrmap"><th scope="row"><code>TRACE_NOSTRMAP</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSTRMAP</code> (when set)</td><td>Disable string mapping specialization</td></tr>
+<tr id="trace_nostrsub"><th scope="row"><code>TRACE_NOSTRSUB</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOSTRSUB</code> (when set)</td><td>Disable string.sub inlining</td></tr>
+<tr id="trace_notagelide"><th scope="row"><code>TRACE_NOTAGELIDE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTAGELIDE</code> (when set)</td><td>Disable tag elision</td></tr>
+<tr id="trace_notagrun"><th scope="row"><code>TRACE_NOTAGRUN</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTAGRUN</code> (when set)</td><td>Disable tag-run restoration</td></tr>
+<tr id="trace_notakeover"><th scope="row"><code>TRACE_NOTAKEOVER</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTAKEOVER</code> (when set)</td><td>Disable side trace takeover</td></tr>
+<tr id="trace_notlenfast"><th scope="row"><code>TRACE_NOTLENFAST</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTLENFAST</code> (when set)</td><td>Disable the table length fast path</td></tr>
+<tr id="trace_notostr"><th scope="row"><code>TRACE_NOTOSTR</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_NOTOSTR</code> (when set)</td><td>Disable numeric tostring inlining</td></tr>
+<tr id="trace_passtime"><th scope="row"><code>TRACE_PASSTIME</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_PASSTIME</code> (when set)</td><td>Report optimizer pass timing</td></tr>
+<tr id="trace_prunesink"><th scope="row"><code>TRACE_PRUNESINK</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_PRUNESINK</code> (when set)</td><td>Allow snapshot pruning for traces with sunk allocations</td></tr>
+<tr id="trace_rounds"><th scope="row"><code>TRACE_ROUNDS</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_ROUNDS</code> (when set)</td><td>Report optimizer rounds</td></tr>
+<tr id="trace_sides64"><th scope="row"><code>TRACE_SIDES64</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_SIDES64</code> (when set)</td><td>Use the reduced side trace cap</td></tr>
+<tr id="trace_stackchk"><th scope="row"><code>TRACE_STACKCHK</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_STACKCHK</code> (when set)</td><td>Force stack checks</td></tr>
+<tr id="trace_stormdbg"><th scope="row"><code>TRACE_STORMDBG</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_STORMDBG</code> (when set)</td><td>Print exit storm diagnostics</td></tr>
+<tr id="trace_validate"><th scope="row"><code>TRACE_VALIDATE</code></th><td>bool</td><td><code>false</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_VALIDATE</code> (when set)</td><td>Validate IR after optimizer passes</td></tr>
+<tr id="trace_dump"><th scope="row"><code>TRACE_DUMP</code></th><td>text</td><td><code>unset</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_DUMP</code></td><td>Directory for trace IR dumps</td></tr>
+<tr id="trace_asm"><th scope="row"><code>TRACE_ASM</code></th><td>text</td><td><code>unset</code></td><td>debug</td><td>No</td><td><code>LUAU_TRACE_ASM</code></td><td>Directory for trace machine code dumps</td></tr>
+<tr id="codegen_dump"><th scope="row"><code>CODEGEN_DUMP</code></th><td>text</td><td><code>unset</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_DUMP</code></td><td>File for the method JIT listing</td></tr>
+<tr id="codegen_bin"><th scope="row"><code>CODEGEN_BIN</code></th><td>text</td><td><code>unset</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_BIN</code></td><td>Directory for method JIT machine code dumps</td></tr>
+<tr id="codegen_range"><th scope="row"><code>CODEGEN_RANGE</code></th><td>text</td><td><code>unset</code></td><td>debug</td><td>No</td><td><code>LUAU_CODEGEN_RANGE</code></td><td>Compile only methods in the specified lo:hi sequence range</td></tr>
+<!-- END GENERATED FLAGS -->
+</tbody>
+</table>
+</div>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>
