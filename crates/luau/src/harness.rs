@@ -94,6 +94,7 @@ unsafe fn lua_loadstring(L: *mut lua_State) -> i32 {
         luaurs_if_let: luau_ast::parser::LUAURS_IF_LET.get(),
         luaurs_try: luau_ast::parser::LUAURS_TRY.get(),
         luaurs_ranges: luau_ast::parser::LUAURS_RANGES.get(),
+        luaurs_async: luau_ast::parser::LUAURS_ASYNC.get(),
         ..Default::default()
     };
     let bytecode = luau_compiler::compile_source(&s, opts);
@@ -1412,7 +1413,7 @@ fn plan(name: &str) -> Vec<(Test, Option<unsafe fn()>)> {
         }
         "iter.luau" => vec![(t(Some(setup_iter)), None)],
         "userdata.luau" => vec![(t(Some(setup_int64)), None)],
-        "native_integer_spills.luau" | "luaurs_match.luau" | "luaurs_destructure.luau" | "luaurs_iflet.luau" | "luaurs_ranges.luau" | "luaurs_try.luau" => at_levels(None),
+        "native_integer_spills.luau" | "luaurs_match.luau" | "luaurs_destructure.luau" | "luaurs_iflet.luau" | "luaurs_ranges.luau" | "luaurs_try.luau" | "luaurs_async.luau" => at_levels(None),
         "native_userdata.luau" => at_levels(Some(setup_vec_userdata)),
         "promotion.luau" | "udata_direct.luau" => vec![(t(Some(setup_vec_userdata)), None)],
         "jit_inliner.luau" => {
@@ -1501,6 +1502,7 @@ unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Resu
     opts.luaurs_if_let = name == "luaurs_iflet.luau" || luau_ast::parser::LUAURS_IF_LET.get();
     opts.luaurs_try = name == "luaurs_try.luau" || luau_ast::parser::LUAURS_TRY.get();
     opts.luaurs_ranges = name == "luaurs_ranges.luau" || luau_ast::parser::LUAURS_RANGES.get();
+    opts.luaurs_async = name == "luaurs_async.luau" || luau_ast::parser::LUAURS_ASYNC.get();
     let bytecode = luau_compiler::compile_source(source, opts);
     let result = luau_load(L, chunkname.as_bytes(), &bytecode, 0);
     if result == 0 {

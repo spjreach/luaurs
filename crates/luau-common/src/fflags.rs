@@ -262,6 +262,8 @@ registry! {
         Feature, "LUAU_IFLET", "Enable experimental if let statements";
     LuaursRanges: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
         Feature, "LUAU_RANGES", "Enable experimental range loops: for i in a..=b / a..b";
+    LuaursAsync: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_ASYNC", "Enable experimental async functions and await (built on the task library)";
     LuaursTry: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
         Feature, "LUAU_TRY", "Enable the experimental ? operator: return nil, err early";
     FixMathNoisePrecision: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),

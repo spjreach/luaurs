@@ -50,6 +50,8 @@ pub struct CompileOptions {
     pub luaurs_try: bool,
     /// `for i in a..=b` (lowered by the parser to a numeric for).
     pub luaurs_ranges: bool,
+    /// `async function` / `await` (lowered by the parser to task calls).
+    pub luaurs_async: bool,
     /// `vectorLib` / `vectorCtor` / `vectorType`: host-provided vector
     /// constructor (`lib.ctor(...)` or global `ctor(...)`) and type name.
     pub vector_lib: Option<String>,
@@ -71,6 +73,7 @@ impl Default for CompileOptions {
             luaurs_if_let: false,
             luaurs_try: false,
             luaurs_ranges: false,
+            luaurs_async: false,
             vector_lib: None,
             vector_ctor: None,
             vector_type: None,
@@ -4893,6 +4896,7 @@ pub fn compile_source(source: &[u8], options: CompileOptions) -> Vec<u8> {
         options.luaurs_if_let,
         options.luaurs_ranges,
         options.luaurs_try,
+        options.luaurs_async,
     );
     fastalloc::arena_end();
     let result = if let Some(e) = parsed.errors.first() {

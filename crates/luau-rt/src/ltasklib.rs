@@ -41,6 +41,9 @@ struct Sched {
 
 thread_local! {
     static SCHED: RefCell<Sched> = RefCell::new(Sched::default());
+    /// threads started by an async function that haven't finished (a fast
+    /// filter: their state is in the registry's weak-keyed async table)
+    static ASYNC: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static START: Instant = Instant::now();
 }
 
@@ -114,6 +117,9 @@ unsafe fn report(co: *mut lua_State) {
 pub(crate) unsafe fn resume(from: *mut lua_State, co: *mut lua_State, nargs: i32) {
     SCHED.with(|s| s.borrow_mut().parked.remove(&(co as usize)));
     let status = lua_resume(co, from, nargs);
+    if status != LUA_YIELD && ASYNC.with(|a| a.borrow_mut().remove(&(co as usize))) && finish_async(from, co, status) {
+        return;
+    }
     if status == LUA_OK || status == LUA_YIELD {
         let n = lua_gettop(co);
         if n > 0 && status == LUA_YIELD {
@@ -260,6 +266,204 @@ fn same_thread(L: *mut lua_State, r: i32, co: *mut lua_State) -> bool {
     }
 }
 
+// -- async / await ------------------------------------------------------------------
+//
+// `async function` compiles to `task.asyncfn(function ... end)`, and `await e`
+// to `task.await(e)`. Calling an async function starts a thread at once (as
+// `task.spawn` does) and returns it: the task. Its state lives in a weak-keyed
+// registry table, thread -> { done, ok, n, [1..n] = results or the error,
+// waiters = { threads parked in await } }.
+
+const ASYNC_KEY: &str = "luaurs.async";
+
+/// Pushes the async state table (created on first use).
+unsafe fn async_states(L: *mut lua_State) {
+    if lua_getfield(L, LUA_REGISTRYINDEX, ASYNC_KEY) == LUA_TTABLE {
+        return;
+    }
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_createtable(L, 0, 1);
+    lua_pushstring(L, "k");
+    lua_setfield(L, -2, "__mode");
+    lua_setmetatable(L, -2);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, ASYNC_KEY);
+}
+
+/// Pushes the state of the task at `idx` of `L`, or nil if it isn't one.
+unsafe fn async_state(L: *mut lua_State, idx: i32) -> bool {
+    let idx = lua_absindex(L, idx);
+    if lua_type(L, idx) != LUA_TTHREAD {
+        lua_pushnil(L);
+        return false;
+    }
+    async_states(L);
+    lua_pushvalue(L, idx);
+    lua_rawget(L, -2);
+    lua_remove(L, -2);
+    lua_type(L, -1) == LUA_TTABLE
+}
+
+/// `co` (an async task) finished with `status`: records its results or
+/// error and schedules the threads awaiting it. False if it has no state
+/// (then it is treated as any other thread).
+unsafe fn finish_async(L: *mut lua_State, co: *mut lua_State, status: i32) -> bool {
+    let top = lua_gettop(L);
+    let n = if status == LUA_OK { lua_gettop(co) } else { 1 };
+    lua_checkstack(co, 1);
+    lua_checkstack(L, n + 8);
+    lua_pushthread(co);
+    lua_xmove(co, L, 1);
+    if !async_state(L, -1) {
+        lua_settop(L, top);
+        return false;
+    }
+    let state = lua_gettop(L);
+    // (an error leaves the error value on top of co)
+    lua_xmove(co, L, n);
+    for i in (1..=n).rev() {
+        lua_rawseti(L, state, i);
+    }
+    lua_pushinteger(L, n);
+    lua_setfield(L, state, "n");
+    lua_pushboolean(L, (status == LUA_OK) as i32);
+    lua_setfield(L, state, "ok");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, state, "done");
+    // resume each waiter (in await order) with ok, results...
+    if lua_getfield(L, state, "waiters") == LUA_TTABLE {
+        let waiters = lua_gettop(L);
+        let count = lua_objlen(L, waiters);
+        for w in 1..=count {
+            let base = lua_gettop(L) + 1;
+            lua_pushboolean(L, (status == LUA_OK) as i32);
+            for i in 1..=n {
+                lua_rawgeti(L, state, i);
+            }
+            let args = pack(L, base);
+            lua_settop(L, base - 1);
+            lua_rawgeti(L, waiters, w);
+            let thread = lua_ref(L, -1);
+            lua_pop(L, 1);
+            SCHED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.seq += 1;
+                let seq = s.seq;
+                s.deferred.push_back(Entry { thread, args, due: 0.0, seq, waitstart: None });
+            });
+        }
+        lua_pushnil(L);
+        lua_setfield(L, state, "waiters");
+    }
+    lua_settop(L, top);
+    true
+}
+
+/// `task.asyncfn(f)`: the async function made from `f`.
+unsafe fn task_asyncfn(L: *mut lua_State) -> i32 {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    lua_settop(L, 1);
+    lua_pushcclosurek(L, async_call, Some("async"), 1, None);
+    1
+}
+
+/// Calling an async function: starts its body in a new thread, now.
+unsafe fn async_call(L: *mut lua_State) -> i32 {
+    let nargs = lua_gettop(L);
+    let co = lua_newthread(L);
+    lua_insert(L, 1);
+    lua_checkstack(co, nargs + 1);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_xmove(L, co, 1);
+    lua_xmove(L, co, nargs);
+    async_states(L);
+    lua_pushvalue(L, 1);
+    lua_createtable(L, 0, 4);
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "done");
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+    ASYNC.with(|a| a.borrow_mut().insert(co as usize));
+    resume(L, co, nargs);
+    lua_settop(L, 1);
+    1
+}
+
+/// Pushes a finished task's results; raises its error.
+unsafe fn async_results(L: *mut lua_State, state: i32) -> i32 {
+    lua_getfield(L, state, "n");
+    let n = lua_tointeger(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, state, "ok");
+    let ok = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    lua_checkstack(L, n + 1);
+    for i in 1..=n {
+        lua_rawgeti(L, state, i);
+    }
+    if !ok {
+        lua_error(L);
+    }
+    n
+}
+
+/// `task.await(task, ...)`: the task's results once it has finished (its
+/// error is raised here). A value that isn't a task is returned as it is.
+unsafe fn task_await(L: *mut lua_State) -> i32 {
+    let nargs = lua_gettop(L);
+    if nargs == 0 || !async_state(L, 1) {
+        lua_settop(L, nargs);
+        return nargs;
+    }
+    let state = lua_gettop(L);
+    lua_getfield(L, state, "done");
+    let done = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    if done {
+        return async_results(L, state);
+    }
+    if lua_tothread(L, 1) == L {
+        luaL_error(L, "a task cannot await itself");
+    }
+    if lua_isyieldable(L) == 0 {
+        // (no thread to suspend, e.g. called from C: run scheduled work here
+        // until the task is done)
+        loop {
+            lua_getfield(L, state, "done");
+            let done = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            if done {
+                return async_results(L, state);
+            }
+            if !run_once(L) {
+                luaL_error(L, "await: the task can't finish (nothing is scheduled to resume it)");
+            }
+        }
+    }
+    if lua_getfield(L, state, "waiters") != LUA_TTABLE {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, state, "waiters");
+    }
+    let len = lua_objlen(L, -1);
+    lua_pushthread(L);
+    lua_rawseti(L, -2, len + 1);
+    lua_settop(L, 0);
+    park_and_yield(L)
+}
+
+/// Resumed by `finish_async` with ok, results...
+unsafe fn task_await_cont(L: *mut lua_State, _status: i32) -> i32 {
+    let n = lua_gettop(L);
+    if lua_toboolean(L, 1) == 0 {
+        lua_settop(L, 2);
+        lua_error(L);
+    }
+    n - 1
+}
+
 /// No parallel execution phases in the CLI: kept for compatibility.
 unsafe fn task_noop(_L: *mut lua_State) -> i32 {
     0
@@ -279,6 +483,9 @@ pub unsafe fn luaopen_task(L: *mut lua_State) -> i32 {
     set_fn(L, "delay", task_delay);
     set_fn(L, "wait", task_wait);
     set_fn(L, "cancel", task_cancel);
+    set_fn(L, "asyncfn", task_asyncfn);
+    lua_pushcclosurek(L, task_await, Some("await"), 0, Some(task_await_cont));
+    lua_setfield(L, -2, "await");
     set_fn(L, "desynchronize", task_noop);
     set_fn(L, "synchronize", task_noop);
     lua_setglobal(L, "task");
@@ -303,34 +510,7 @@ pub unsafe fn run_scheduler(GL: *mut lua_State, L: *mut lua_State) -> MainOutcom
         s.main = L as usize;
         s.main_failed = false;
     });
-    loop {
-        // deferred work first, in order (more may be added meanwhile)
-        while let Some(e) = SCHED.with(|s| s.borrow_mut().deferred.pop_front()) {
-            run_entry(GL, &e);
-        }
-        // the earliest timer
-        let next = SCHED.with(|s| {
-            let s = s.borrow();
-            s.timers.iter().map(|e| e.due).fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
-        });
-        let Some(due) = next else { break };
-        let wait = due - now();
-        if wait > 0.0 {
-            std::thread::sleep(std::time::Duration::from_secs_f64(wait.min(1.0e7)));
-        }
-        // everything due by now, in order of due time then scheduling
-        let t = now();
-        let mut ready: Vec<Entry> = SCHED.with(|s| {
-            let mut s = s.borrow_mut();
-            let (ready, rest): (Vec<Entry>, Vec<Entry>) = s.timers.drain(..).partition(|e| e.due <= t);
-            s.timers = rest;
-            ready
-        });
-        ready.sort_by(|a, b| a.due.total_cmp(&b.due).then(a.seq.cmp(&b.seq)));
-        for e in &ready {
-            run_entry(GL, e);
-        }
-    }
+    while run_once(GL) {}
     let failed = SCHED.with(|s| {
         let mut s = s.borrow_mut();
         s.main = 0;
@@ -343,6 +523,43 @@ pub unsafe fn run_scheduler(GL: *mut lua_State, L: *mut lua_State) -> MainOutcom
     } else {
         MainOutcome::Done
     }
+}
+
+/// One round of the scheduler: all deferred work, then (waiting for the
+/// earliest) every timer that is due. False when nothing is scheduled.
+unsafe fn run_once(GL: *mut lua_State) -> bool {
+    // deferred work first, in order (more may be added meanwhile)
+    let mut ran = false;
+    while let Some(e) = SCHED.with(|s| s.borrow_mut().deferred.pop_front()) {
+        run_entry(GL, &e);
+        ran = true;
+    }
+    if ran {
+        return true;
+    }
+    // the earliest timer
+    let next = SCHED.with(|s| {
+        let s = s.borrow();
+        s.timers.iter().map(|e| e.due).fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
+    });
+    let Some(due) = next else { return false };
+    let wait = due - now();
+    if wait > 0.0 {
+        std::thread::sleep(std::time::Duration::from_secs_f64(wait.min(1.0e7)));
+    }
+    // everything due by now, in order of due time then scheduling
+    let t = now();
+    let mut ready: Vec<Entry> = SCHED.with(|s| {
+        let mut s = s.borrow_mut();
+        let (ready, rest): (Vec<Entry>, Vec<Entry>) = s.timers.drain(..).partition(|e| e.due <= t);
+        s.timers = rest;
+        ready
+    });
+    ready.sort_by(|a, b| a.due.total_cmp(&b.due).then(a.seq.cmp(&b.seq)));
+    for e in &ready {
+        run_entry(GL, e);
+    }
+    true
 }
 
 /// Resumes the thread of a due entry (if still suspended) and frees it.

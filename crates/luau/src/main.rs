@@ -77,6 +77,7 @@ pub fn copts() -> CompileOptions {
         luaurs_if_let: luau_ast::parser::LUAURS_IF_LET.get(),
         luaurs_try: luau_ast::parser::LUAURS_TRY.get(),
         luaurs_ranges: luau_ast::parser::LUAURS_RANGES.get(),
+        luaurs_async: luau_ast::parser::LUAURS_ASYNC.get(),
         ..Default::default()
     }
 }

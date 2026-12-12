@@ -143,12 +143,13 @@ pub fn parse(source: &[u8], names: &mut AstNameTable) -> ParseResult {
         LUAURS_IF_LET.get(),
         LUAURS_RANGES.get(),
         LUAURS_TRY.get(),
+        LUAURS_ASYNC.get(),
     )
 }
 
 /// Parse with an explicit setting for the experimental match syntax.
 pub fn parse_with_match(source: &[u8], names: &mut AstNameTable, luaurs_match: bool) -> ParseResult {
-    parse_with_patterns(source, names, luaurs_match, false, false, false, false)
+    parse_with_patterns(source, names, luaurs_match, false, false, false, false, false)
 }
 
 /// Parse with explicit settings for the experimental pattern syntax.
@@ -160,6 +161,7 @@ pub fn parse_with_patterns(
     luaurs_if_let: bool,
     luaurs_ranges: bool,
     luaurs_try: bool,
+    luaurs_async: bool,
 ) -> ParseResult {
     let hot_comments = scan_hot_comments(source, names);
     let mut parser = Parser::new(source, names);
@@ -171,6 +173,7 @@ pub fn parse_with_patterns(
     // source that was a syntax error before reads differently
     parser.lexer.pattern_numbers |= luaurs_ranges;
     parser.luaurs_try = luaurs_try;
+    parser.luaurs_async = luaurs_async;
     let result = parser.parse_chunk();
     let end_line = parser.lexer.current().location.end.line as usize;
     let fenv_use = (!parser.fenv_hidden).then_some((parser.fenv_get, parser.fenv_set));
@@ -236,6 +239,7 @@ pub struct Parser<'src, 'names> {
     luaurs_if_let: bool,
     luaurs_ranges: bool,
     luaurs_try: bool,
+    luaurs_async: bool,
     function_depth: usize,
     loop_depth: usize,
     /// Lexical scopes, innermost last, used for `shadow` links.
@@ -270,7 +274,7 @@ pub struct Parser<'src, 'names> {
 pub use luau_common::fflags::DebugLuauUserDefinedClasses as USER_DEFINED_CLASSES;
 pub use luau_common::fflags::{
     LuaursDestructure as LUAURS_DESTRUCTURE, LuaursIfLet as LUAURS_IF_LET, LuaursMatch as LUAURS_MATCH,
-    LuaursRanges as LUAURS_RANGES, LuaursTry as LUAURS_TRY,
+    LuaursAsync as LUAURS_ASYNC, LuaursRanges as LUAURS_RANGES, LuaursTry as LUAURS_TRY,
 };
 
 fn classes_enabled() -> bool {
@@ -326,6 +330,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             luaurs_if_let: false,
             luaurs_ranges: false,
             luaurs_try: false,
+            luaurs_async: false,
             function_depth: 0,
             loop_depth: 0,
             scopes: vec![Vec::new()],
@@ -736,6 +741,25 @@ impl<'src, 'names> Parser<'src, 'names> {
                     let mut node = self.parse_match(|parser, is_arm| parser.parse_block_until(is_arm))?;
                     node.has_semicolon = self.skip_semicolon();
                     Ok(AstStat::Match(Box::new(node)))
+                }
+                Some("async") if self.at_async_function() => {
+                    let begin = self.cur_lexeme().location.begin;
+                    self.advance(); // async
+                    self.advance(); // function
+                    let (name, func, _) = self.parse_function_name_and_body(None)?;
+                    let value = self.task_call("asyncfn", AstExpr::Function(Arc::new(func)));
+                    let has_semicolon = self.skip_semicolon();
+                    Ok(AstStat::Assign(Box::new(AstStatAssign {
+                        location: Location::new(begin, self.lexer.previous_location().end),
+                        has_semicolon,
+                        vars: vec![name],
+                        values: vec![value],
+                    })))
+                }
+                Some("await") if self.at_await() => {
+                    let expr = self.parse_unary_expr()?;
+                    let has_semicolon = self.skip_semicolon();
+                    Ok(AstStat::Expr(Box::new(AstStatExpr { location: expr.location(), has_semicolon, expr })))
                 }
                 Some("continue") if !continues_expression(self.lexer.lookahead().ty) => self.parse_continue_statement(),
                 Some("type") if !continues_expression(self.lexer.lookahead().ty) => self.parse_type_alias_statement(false),
@@ -1179,6 +1203,29 @@ impl<'src, 'names> Parser<'src, 'names> {
                 is_exported: false,
                 keyword_location: None,
                 equals_sign_location,
+            })));
+        }
+
+        if self.at_async_function() && !self.export_pending {
+            // `local async function f`: `local f = task.asyncfn(function ... end)`
+            // (so the body can't call f by name: f is declared after it)
+            self.advance(); // async
+            self.advance(); // function
+            let (name, name_loc) = self.expect_name("variable name")?;
+            let func = self.parse_function_body(Some(name))?;
+            let value = self.task_call("asyncfn", AstExpr::Function(Arc::new(func)));
+            let var = self.declare_local(name, name_loc, false, None);
+            let has_semicolon = self.skip_semicolon();
+            return Ok(AstStat::Local(Box::new(AstStatLocal {
+                location: Location::new(begin, self.lexer.previous_location().end),
+                has_semicolon,
+                vars: vec![var],
+                values: vec![value],
+                pattern: None,
+                is_const: false,
+                is_exported: false,
+                keyword_location: None,
+                equals_sign_location: None,
             })));
         }
 
@@ -2135,6 +2182,30 @@ impl<'src, 'names> Parser<'src, 'names> {
             _ => None,
         };
 
+        if self.cur() == LexemeType::Name {
+            if self.at_await() {
+                // `await e`: `task.await(e)`, a unary operator
+                self.advance();
+                let expr = self.parse_binary_expr(8)?;
+                let mut call = self.task_call("await", expr);
+                if let AstExpr::Call(c) = &mut call {
+                    c.location.begin = begin;
+                }
+                return Ok(call);
+            }
+            if self.at_async_function() {
+                self.advance(); // async
+                self.match_fn = self.cur_lexeme();
+                self.advance(); // function
+                let func = self.parse_function_body(None)?;
+                let mut call = self.task_call("asyncfn", AstExpr::Function(Arc::new(func)));
+                if let AstExpr::Call(c) = &mut call {
+                    c.location.begin = begin;
+                }
+                return Ok(call);
+            }
+        }
+
         if let Some(op) = op {
             self.advance();
             // Unary binds less tightly than `^` but tighter than everything
@@ -2492,9 +2563,63 @@ impl<'src, 'names> Parser<'src, 'names> {
         probe.luaurs_if_let = self.luaurs_if_let;
         probe.luaurs_ranges = self.luaurs_ranges;
         probe.luaurs_try = self.luaurs_try;
+        probe.luaurs_async = self.luaurs_async;
         probe.recursion = self.recursion;
         probe.vararg = self.vararg;
         check(&mut probe)
+    }
+
+    /// `async function` (LuaursAsync), unless `async` is a local.
+    fn at_async_function(&mut self) -> bool {
+        self.luaurs_async
+            && self.cur_name() == Some("async")
+            && self.lexer.lookahead().ty == LexemeType::Reserved(Kw::FUNCTION)
+            && self.resolve_local(AstName("async")).is_none()
+    }
+
+    /// `await` followed by the start of an operand (LuaursAsync), unless
+    /// `await` is a local.
+    fn at_await(&mut self) -> bool {
+        self.luaurs_async
+            && self.cur_name() == Some("await")
+            && matches!(
+                self.lexer.lookahead().ty,
+                LexemeType::Name
+                    | LexemeType::Number
+                    | LexemeType::QuotedString
+                    | LexemeType::RawString
+                    | LexemeType::InterpStringBegin
+                    | LexemeType::InterpStringSimple
+                    | LexemeType::Dot3
+                    | LexemeType::Char(b'(' | b'{' | b'-' | b'#')
+                    | LexemeType::Reserved(Kw::FUNCTION | Kw::NIL | Kw::TRUE | Kw::FALSE | Kw::NOT)
+            )
+            && self.resolve_local(AstName("await")).is_none()
+    }
+
+    /// `task.<name>(arg)`, with `task` read as a global whatever is in scope.
+    fn task_call(&mut self, name: &'static str, arg: AstExpr) -> AstExpr {
+        let location = arg.location();
+        self.note_global(AstName("task"));
+        let func = AstExpr::IndexName(Box::new(AstExprIndexName {
+            location,
+            expr: AstExpr::Global(Box::new(AstExprGlobal { location, name: AstName("task") })),
+            index: AstName(name),
+            index_location: location,
+            op_position: location.begin,
+            op: '.',
+            private_access: false,
+        }));
+        self.n_calls += 1;
+        AstExpr::Call(Box::new(AstExprCall {
+            location,
+            func,
+            type_arguments: Vec::new(),
+            args: vec![arg],
+            self_: false,
+            table_call: false,
+            arg_location: location,
+        }))
     }
 
     /// At `in`: is this `in a..b do` / `in a..=b do`?

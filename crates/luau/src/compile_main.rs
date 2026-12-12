@@ -450,6 +450,7 @@ fn real_main(argv: Vec<String>) -> i32 {
     opts.copts.luaurs_if_let = luau_ast::parser::LUAURS_IF_LET.get();
     opts.copts.luaurs_try = luau_ast::parser::LUAURS_TRY.get();
     opts.copts.luaurs_ranges = luau_ast::parser::LUAURS_RANGES.get();
+    opts.copts.luaurs_async = luau_ast::parser::LUAURS_ASYNC.get();
     if bytecode_summary && record != RecordStats::Function {
         eprintln!("'Error: Required '--record-stats=function' for '--bytecode-summary'.");
         return 1;

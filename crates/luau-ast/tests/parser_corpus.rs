@@ -50,6 +50,7 @@ fn parses_luau_conformance_corpus() {
             name == "luaurs_iflet.luau",
             name == "luaurs_ranges.luau",
             name == "luaurs_try.luau",
+            name == "luaurs_async.luau",
         );
 
         if result.errors.is_empty() {

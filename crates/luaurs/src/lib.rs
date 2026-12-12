@@ -200,6 +200,7 @@ impl Luau {
             luaurs_if_let: luau_common::fflags::LuaursIfLet.get(),
             luaurs_try: luau_common::fflags::LuaursTry.get(),
             luaurs_ranges: luau_common::fflags::LuaursRanges.get(),
+            luaurs_async: luau_common::fflags::LuaursAsync.get(),
             ..Default::default()
         }
     }

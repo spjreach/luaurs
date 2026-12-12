@@ -106,6 +106,19 @@ print(coroutine.status(co)) -- dead</code></pre></section>
 <p class="signature"><code>task.synchronize(): ()</code></p>
 <p>Compatibility function. Returns immediately with no results.</p>
 <p class="errors"><strong>Errors.</strong> Standard argument checks apply.</p><pre><code class="language-luau">print(select(&quot;#&quot;, task.synchronize())) -- 0</code></pre></section>
+<h2 id="async">async and await</h2>
+<p>Experimental syntax, off by default: enable it with <code>--fflags=LuaursAsync=true</code> or <code>LUAU_ASYNC=1</code>.</p>
+<pre><code class="language-luau">local async function fetch(url)
+    task.wait(0.1)              -- any task function that yields
+    return "body of " .. url
+end
+
+local a = fetch("a")            -- starts at once, returns a task
+local b = fetch("b")
+print(await a, await b)         -- waits for each, in parallel</code></pre>
+<p>Calling an async function runs its body at once in a new thread, as <code>task.spawn</code> does, until it yields; the call returns that thread, the task. <code>await task</code> returns the task's results once it has finished, suspending the caller until then, and raises the task's error if it failed (so <code>pcall</code> catches it). Awaiting a finished task again gives the same results, and a value that isn't a task is returned as it is. A task can't await itself.</p>
+<p>Forms: <code>async function name()</code>, <code>async function obj:method()</code>, <code>local async function name()</code> and <code>async function(...) end</code> as an expression. A <code>local async function</code> can't call itself by name (as <code>local f = function</code>); use <code>local f; f = async function ... end</code> for that. <code>await</code> is a unary operator (<code>await t + 1</code> is <code>(await t) + 1</code>). Both words stay ordinary names otherwise, and locals named <code>async</code> or <code>await</code> turn the syntax off where they are in scope.</p>
+<p>The syntax compiles to <code>task.asyncfn(function ... end)</code> and <code>task.await(t)</code>, which can be called directly too. A suspended <code>await</code> is resumed by the task scheduler, like <code>task.wait</code>; where the caller can't yield (code run from C), <code>await</code> runs scheduled work itself until the task is done. An error in a task nobody awaits is kept for a later <code>await</code>, not printed.</p>
 </article>
 <footer>luaurs documentation</footer>
 </main>
