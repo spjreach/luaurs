@@ -2,7 +2,7 @@
 
 The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
 
-Last updated 2026-12-07. Round 4 (below) is meant to close everything that is left; items marked **[you]** are decisions for the project owner.
+Last updated 2026-12-12. Round 5: sol works from `prompt-for-sol-5.md` (FFlags docs, exit stubs, pcall paths, air/pcmmix, binary-trees first run, `task.all`/`race`); Claude does the section-9 syntax and the optimizer. Round 4 (below) is meant to close everything that is left; items marked **[you]** are decisions for the project owner.
 
 **Owners:** **[sol]** means assigned to sol (GPT-6.2-sol), **[claude]** Claude, **[open]** nobody yet. Both commit directly to `main` (rebase, full suite green on what is pushed, never force-push) and mark their tasks done here.
 
@@ -90,6 +90,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
     - method JIT: `CARRY_MAX` (6 xmm), `CARRY_MAX_G` (3), inlining limits, `CARRY_TRIES`, `MAX_RECOMPILES`;
     - GC pacing (goal, step size), defaults exactly C++'s (`collectgarbage("count")` must match).
   - No new on/off switches for optimizations beyond debug: every switch is a code path the suite can't cover in all combinations. The suite runs the defaults plus a few stress settings.
+- [ ] [sol] **FFlags docs** (asked by the owner, 2026-12-12): `docs/fflags.html` listing every flag in the registry (name, type, default, class, behaviour-changing or not, `LUAU_*` alias, what it does), generated from the registry so it stays in sync, plus how to set flags (`--fflags=`, `--fflags-list`, `luaurs::set_fflag`, aliases, precedence). Linked from the README and the docs nav.
 - [x] [sol] tuning-sweep: measured 235 scores over three pairs. The best screened profile failed the corpus regression and correctness checks, so the registry defaults are retained. See `tools/sweep_flags.py`.
 
 ## 1. Release and docs
