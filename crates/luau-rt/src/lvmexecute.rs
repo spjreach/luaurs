@@ -2307,10 +2307,18 @@ pub(crate) unsafe extern "sysv64-unwind" fn native_return(L: *mut lua_State, pc:
     (*L).ci = cip;
     (*L).base = (*cip).base;
     (*L).top = if nresults == LUA_MULTRET { res } else { (*cip).top };
-    if (*ci).flags & LUA_CALLINFO_RETURN != 0 {
-        return NATIVE_LEAVE;
-    }
-    let t = native_addr((*cip).p, (*cip).savedpc);
+    let caller = if (*ci).flags & LUA_CALLINFO_RETURN != 0 {
+        if (*cip).flags & LUA_CALLINFO_PCALL == 0 {
+            return NATIVE_LEAVE;
+        }
+        // FAST_P_CALL pushed the handler between two Lua frames. Finish it
+        // here and continue its Lua caller in the current native entry.
+        luau_pospcallsuccess(L);
+        (*L).ci
+    } else {
+        cip
+    };
+    let t = native_addr((*caller).p, (*caller).savedpc);
     if t != 0 { t } else { NATIVE_INTERP }
 }
 
