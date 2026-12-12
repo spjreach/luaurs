@@ -75,7 +75,7 @@ sol (prompt: `prompt-for-sol-4.md`):
   - Interning compares the first and last word of 8–16-byte strings after the existing hash and length checks. The short-concat control went from 67.54 to 62.13 ms over 12 pinned pairs and from 80.16 to 68.89 ms over 14 unpinned pairs.
   - The 64 repository rows averaged 0.993x by paired geomean over 8 pairs. Slower rows did not reproduce consistently in 12 unpinned pairs.
 - [x] [sol] air and pcmmix. On a cache miss, large global environments resolve present string keys without calling generic indexing. Default method JIT, 11 alternating pairs: air 1341.57 → 1147.74 ms (paired 0.895x, C++ 921.08). The narrow buffer-write experiment for pcmmix showed no repeatable gain and was dropped: 1.0080 → 1.0046 ms (paired 1.004x, 21 pairs).
-- [ ] [sol] binary-trees first iteration (section 5).
+- [x] [sol] binary-trees first iteration closed after the Windows pre-fault experiment (section 5).
 
 ## FFlags: one typed flag registry (idea from the user, 2026-12-06)
 
@@ -162,7 +162,7 @@ luaurs wins 164 of 217 (2026-12-06, clean run). The gaps are round-4 tasks below
 ## 5. Garbage collection and memory
 
 - [x] `sol/gc-first-run`: merged (mark fast path for array-only tables).
-- [ ] [sol] binary-trees' first iteration still lags steady state (round 4: one last bounded attempt, else close with the measurements). Sol measured page batching, cheaper free-page bookkeeping and exact-size Windows pages: no repeatable gain. What's left is likely page faults on fresh memory; `collectgarbage("count")` and the pacing defaults must not change.
+- [x] [sol] binary-trees first iteration. Pre-faulting fresh Windows GC pages showed no repeatable gain and was dropped. In 15 alternating pairs, method JIT first iteration 89.90 → 92.40 ms and steady state 87.20 → 89.20 ms. Tracing first iteration 70.20 → 68.60 ms and steady state 64.20 → 64.70 ms. Page batching, free-page bookkeeping and exact-size pages also showed no repeatable gain in earlier rounds.
 
 ## 6. Correctness, testing and tooling
 
