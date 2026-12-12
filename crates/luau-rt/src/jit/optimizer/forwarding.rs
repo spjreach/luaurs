@@ -50,6 +50,10 @@ fn may_alias(a: Mem, b: Mem) -> bool {
 }
 
 pub fn run(t: &mut Trace) -> bool {
+    // (only loads are replaced: nothing to do without one)
+    if !t.insts.iter().any(|x| matches!(x.op, Op::XLoad { .. })) {
+        return false;
+    }
     let backs = phi_back_refs(t);
     let mut map = identity(t);
     // (pointer, its alias class, value known to be there)
@@ -57,11 +61,11 @@ pub fn run(t: &mut Trace) -> bool {
     let mut changed = false;
 
     for i in 0..t.insts.len() {
-        let op = t.insts[i].op.clone();
-        match op {
+        let op = &t.insts[i].op;
+        match *op {
             Op::Loop => known.clear(),
             // (of the builtins only rawset / table.insert write fields)
-            _ if t.insts[i].moves_tables() || matches!(op, Op::Builtin { bfid, .. } if bfid == luau_common::bytecode::BuiltinFunction::Rawset as u8) => known.clear(),
+            _ if t.insts[i].moves_tables() || matches!(op, Op::Builtin { bfid, .. } if *bfid == luau_common::bytecode::BuiltinFunction::Rawset as u8) => known.clear(),
             Op::XStore { p, v } => {
                 let p = resolve(&map, p);
                 let v = resolve(&map, v);

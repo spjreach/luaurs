@@ -17,7 +17,16 @@ use types::IrType;
 pub fn validate(t: &Trace) -> Result<(), String> {
     let n = t.insts.len();
     let mut loop_at: Option<usize> = None;
+    // (a snapshot's entries are checked at its first user: many guards
+    // share one, and rescanning it for each made this a large share of
+    // trace compile time)
+    let mut checked = vec![false; t.snapshots.len()];
+    // (whether a body instruction other than Phi / Nop came yet)
+    let mut body_started = false;
     for (i, inst) in t.insts.iter().enumerate() {
+        if loop_at.is_some() && !matches!(inst.op, Op::Phi { .. } | Op::Nop) {
+            body_started = true;
+        }
         let here = Ref(i as u32);
         match &inst.op {
             Op::Loop => {
@@ -29,7 +38,7 @@ pub fn validate(t: &Trace) -> Result<(), String> {
             Op::Phi { pre, back } => {
                 let Some(l) = loop_at else { return Err(format!("{}: Phi before Loop", i)) };
                 // (the backend takes the PHIs as one block at the loop head)
-                if t.insts[l + 1..i].iter().any(|x| !matches!(x.op, Op::Phi { .. } | Op::Nop)) {
+                if body_started {
                     return Err(format!("{}: Phi after a body instruction", i));
                 }
                 if pre.index() >= l {
@@ -55,7 +64,8 @@ pub fn validate(t: &Trace) -> Result<(), String> {
         }
         if let Some(s) = inst.snapshot() {
             let Some(snap) = t.snapshots.get(s.0 as usize) else { return Err(format!("{}: snapshot {} missing", i, s.0)) };
-            for e in &snap.entries {
+            let first = !std::mem::replace(&mut checked[s.0 as usize], true);
+            for e in snap.entries.iter().filter(|_| first) {
                 if e.value >= snap.ref_limit || e.value.index() >= n {
                     return Err(format!("{}: snapshot {} names a later value {}", i, s.0, e.value.0));
                 }

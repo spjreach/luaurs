@@ -6,7 +6,6 @@
 use super::super::ir::instruction::{Cmp, Inst, Op, Ref};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
-use luau_common::fasthash::HashSet;
 
 /// Follow a chain of replacements to the current definition.
 pub fn resolve(map: &[Ref], mut r: Ref) -> Ref {
@@ -172,14 +171,27 @@ pub fn used_refs(t: &Trace) -> Vec<bool> {
 
 /// Refs used as the `back` operand of a `Phi`.  They must stay in the loop
 /// body; lowering one to a pre-loop value would fail `validate`.
-pub fn phi_back_refs(t: &Trace) -> HashSet<Ref> {
-    let mut refs = HashSet::default();
+pub fn phi_back_refs(t: &Trace) -> BackRefs {
+    let mut refs = BackRefs(vec![false; t.insts.len()]);
     for inst in &t.insts {
         if let Op::Phi { back, .. } = inst.op {
-            refs.insert(back);
+            if let Some(b) = refs.0.get_mut(back.index()) {
+                *b = true;
+            }
         }
     }
     refs
+}
+
+/// The refs used as a `Phi` back value, as a bit per instruction (every
+/// pass asks for each instruction: an index, not a hash lookup).
+pub struct BackRefs(Vec<bool>);
+
+impl BackRefs {
+    #[inline]
+    pub fn contains(&self, r: &Ref) -> bool {
+        self.0.get(r.index()).copied().unwrap_or(false)
+    }
 }
 
 pub fn loop_index(t: &Trace) -> Option<usize> {

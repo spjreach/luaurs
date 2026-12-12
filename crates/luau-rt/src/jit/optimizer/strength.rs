@@ -18,8 +18,7 @@ fn two(t: &Trace, r: Ref) -> bool {
 pub fn run(t: &mut Trace) -> bool {
     let mut changed = false;
     for i in 0..t.insts.len() {
-        let op = t.insts[i].op.clone();
-        if let Op::Mul(a, b) = op {
+        if let Op::Mul(a, b) = t.insts[i].op {
             // x * 2 == x + x, including NaN and infinities.
             if two(t, b) {
                 t.insts[i].op = Op::Add(a, a);

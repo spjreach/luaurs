@@ -47,35 +47,45 @@ pub fn run(t: &mut Trace) -> bool {
     let backs = phi_back_refs(t);
     let loop_at = t.loop_ref.map(|r| r.index());
     let mut map = identity(t);
-    let mut seen: HashMap<(u8, u8, u32, u32, u64), (Ref, Kind)> = HashMap::default();
+    // (an entry is valid while its kind's generation is the one it was
+    // recorded at: what an instruction may change bumps generations, O(1),
+    // instead of a retain over every entry per call or store)
+    let mut seen: HashMap<(u8, u8, u32, u32, u64), (Ref, Kind, u32)> = HashMap::default();
+    let mut generation = [0u32; 6];
+    let gen_of = |k: Kind| k as usize;
     let mut changed = false;
     for i in 0..t.insts.len() {
-        let op = t.insts[i].op.clone();
+        let op = &t.insts[i].op;
         let is_call = matches!(op, Op::CallC { .. });
         // what this instruction may change
         if matches!(op, Op::Loop) {
             seen.clear();
             continue;
         }
-        let layout = t.insts[i].moves_tables() || matches!(op, Op::Builtin { bfid, .. } if bfid == B::Rawset as u8);
-        let meta = is_call || matches!(op, Op::Builtin { bfid, .. } if bfid == B::Setmetatable as u8);
-        let nil_store = matches!(op, Op::XStore { v, .. } if t.ty(resolve(&map, v)) == IrType::Nil) || layout;
+        let layout = t.insts[i].moves_tables() || matches!(op, Op::Builtin { bfid, .. } if *bfid == B::Rawset as u8);
+        let meta = is_call || matches!(op, Op::Builtin { bfid, .. } if *bfid == B::Setmetatable as u8);
+        let nil_store = matches!(op, Op::XStore { v, .. } if t.ty(resolve(&map, *v)) == IrType::Nil) || layout;
         let closes = is_call || matches!(op, Op::CloseUpvals { .. });
-        if layout || meta || nil_store || closes {
-            seen.retain(|_, &mut (_, k)| match k {
-                Kind::Upval => !closes,
-                Kind::Layout => !layout,
-                Kind::Value => !(layout || nil_store),
-                Kind::Meta => !(meta || layout),
-                Kind::Env => !is_call,
-                Kind::Fixed => true,
-            });
+        if closes {
+            generation[Kind::Upval as usize] += 1;
+        }
+        if layout {
+            generation[Kind::Layout as usize] += 1;
+        }
+        if layout || nil_store {
+            generation[Kind::Value as usize] += 1;
+        }
+        if meta || layout {
+            generation[Kind::Meta as usize] += 1;
+        }
+        if is_call {
+            generation[Kind::Env as usize] += 1;
         }
         let r = |x: Ref| resolve(&map, x).0;
         let ty = t.insts[i].ty;
         // (a fixed-size key: what the instruction reads, by kind - no
         // formatting or allocation per instruction)
-        let key: Option<((u8, u32, u32, u64), Kind)> = match op {
+        let key: Option<((u8, u32, u32, u64), Kind)> = match *op {
             Op::HRef { t: tb, k, idx, lsize, store, .. } => Some(((1, r(tb), r(k), idx as u64 | (lsize as u64) << 32 | (store as u64) << 40), if store { Kind::Value } else { Kind::Layout })),
             Op::TMeta { t: tb, .. } => Some(((2, r(tb), 0, 0), Kind::Meta)),
             Op::GuardPlainTable { t: tb, store, .. } => Some(((3, r(tb), 0, store as u64), Kind::Meta)),
@@ -102,14 +112,20 @@ pub fn run(t: &mut Trace) -> bool {
             _ => 0,
         };
         let key = (region, tag, x, y, z);
+        let g = generation[gen_of(kind)];
         match seen.get(&key) {
-            Some(&(first, _)) if !backs.contains(&Ref(i as u32)) => {
+            Some(&(first, _, at)) if at == g && !backs.contains(&Ref(i as u32)) => {
                 map[i] = first;
                 t.insts[i].op = Op::Nop;
                 changed = true;
             }
+            // (absent, stale - dropped by an invalidation - or a PHI's back
+            // value: this one is the first from here on)
+            Some(&(_, _, at)) if at == g => {
+                seen.insert(key, (Ref(i as u32), kind, g));
+            }
             _ => {
-                seen.insert(key, (Ref(i as u32), kind));
+                seen.insert(key, (Ref(i as u32), kind, g));
             }
         }
     }

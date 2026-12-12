@@ -17,7 +17,8 @@ pub fn run(t: &mut Trace) -> bool {
     let Some(loop_at) = loop_index(t) else { return false };
     let backs = phi_back_refs(t);
     let mut map = identity(t);
-    let mut used = used_refs(t);
+    // (built at the first candidate: most runs move nothing)
+    let mut used: Option<Vec<bool>> = None;
     let mut changed = false;
 
     for i in (loop_at + 1)..t.insts.len() {
@@ -39,6 +40,7 @@ pub fn run(t: &mut Trace) -> bool {
         }
         let after = operands.iter().map(|r| r.index()).max().map_or(0, |n| n + 1);
 
+        let used = used.get_or_insert_with(|| used_refs(t));
         let Some(slot) = (after..loop_at).find(|&j| matches!(t.insts[j].op, Op::Nop) && !used[j]) else {
             continue;
         };

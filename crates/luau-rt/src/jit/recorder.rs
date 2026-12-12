@@ -3741,19 +3741,28 @@ impl Recorder {
                     // the PHI (the stack still has the trace-entry value) -
                     // unless a call of Lua code stored them all
                     if !old.stack_current {
-                        let n0 = entries.len();
-                        let mut existing = 0;
+                        // (the missing slots, merged in: both lists are by slot)
+                        let mut extra: Vec<SnapEntry> = Vec::new();
                         for &(slot, phi, _) in &phis {
                             let slot = slot as u16;
-                            while existing < n0 && entries[existing].slot < slot {
-                                existing += 1;
-                            }
-                            if existing == n0 || entries[existing].slot != slot {
-                                entries.push(SnapEntry { slot, value: phi });
+                            if entries.binary_search_by_key(&slot, |e| e.slot).is_err() {
+                                extra.push(SnapEntry { slot, value: phi });
                             }
                         }
-                        if entries.len() > n0 {
-                            entries.sort_unstable_by_key(|e| e.slot);
+                        if !extra.is_empty() {
+                            extra.sort_unstable_by_key(|e| e.slot);
+                            let mut merged = Vec::with_capacity(entries.len() + extra.len());
+                            let (mut a, mut b) = (entries.into_iter().peekable(), extra.into_iter().peekable());
+                            loop {
+                                let take_a = match (a.peek(), b.peek()) {
+                                    (Some(x), Some(y)) => x.slot < y.slot,
+                                    (Some(_), None) => true,
+                                    (None, Some(_)) => false,
+                                    (None, None) => break,
+                                };
+                                merged.push(if take_a { a.next().unwrap() } else { b.next().unwrap() });
+                            }
+                            entries = merged;
                         }
                     }
                     out.snapshots.push(Snapshot {
