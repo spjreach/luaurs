@@ -73,4 +73,28 @@ local async function me() task.wait() return await selfref end
 selfref = me()
 say("self", pcall(function() return await selfref end))
 
+-- task.all: every result in list order; task.race: the first to finish
+local async function after2(d, v) task.wait(d) return v end
+local all = task.all({ after2(0.02, "x"), after2(0, "y"), 7, after2(0.01, "z") })
+say("all", #all, all[1], all[2], all[3], all[4])
+say("race", task.race({ after2(0.03, "slow"), after2(0.005, "fast"), after2(0.02, "mid") }))
+say("race done first", task.race({ after2(0.01, "later"), add(1, 1) }))
+say("race value", task.race({ after2(0.01, "later"), "now" }))
+local async function fail(d) task.wait(d) error("failed " .. d, 0) end
+say("all error", pcall(task.all, { after2(0, 1), fail(0.01), fail(0.005) }))
+say("race error", pcall(task.race, { after2(0.02, 1), fail(0.005) }))
+say("race empty", pcall(task.race, {}))
+say("all empty", #task.all({}))
+-- a race loser finishing later doesn't resume the winner's thread again
+local async function racer()
+    local r = task.race({ after2(0.001, "a"), after2(0.004, "b") })
+    task.wait(0.01)
+    return r .. "+waited"
+end
+say("race once", await racer())
+-- awaiting from inside tasks, nested
+local tree
+tree = async function(n) if n == 0 then task.wait() return 1 end local l, r = tree(n - 1), tree(n - 1) return await l + await r end
+say("tree", await tree(5))
+
 for _, line in ipairs(log) do print(line) end

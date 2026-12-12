@@ -272,7 +272,9 @@ fn same_thread(L: *mut lua_State, r: i32, co: *mut lua_State) -> bool {
 // to `task.await(e)`. Calling an async function starts a thread at once (as
 // `task.spawn` does) and returns it: the task. Its state lives in a weak-keyed
 // registry table, thread -> { done, ok, n, [1..n] = results or the error,
-// waiters = { threads parked in await } }.
+// waiters = { tokens } }. A token is a table { co = parked thread }: the
+// first task to finish that has it empties it and resumes the thread, so a
+// thread waiting on several tasks (task.race) is resumed once.
 
 const ASYNC_KEY: &str = "luaurs.async";
 
@@ -336,6 +338,17 @@ unsafe fn finish_async(L: *mut lua_State, co: *mut lua_State, status: i32) -> bo
         let waiters = lua_gettop(L);
         let count = lua_objlen(L, waiters);
         for w in 1..=count {
+            lua_rawgeti(L, waiters, w);
+            let token = lua_gettop(L);
+            if lua_getfield(L, token, "co") != LUA_TTHREAD {
+                // (already resumed by another task: task.race)
+                lua_settop(L, token - 1);
+                continue;
+            }
+            let thread = lua_ref(L, -1);
+            lua_pushnil(L);
+            lua_setfield(L, token, "co");
+            lua_settop(L, token - 1);
             let base = lua_gettop(L) + 1;
             lua_pushboolean(L, (status == LUA_OK) as i32);
             for i in 1..=n {
@@ -343,9 +356,6 @@ unsafe fn finish_async(L: *mut lua_State, co: *mut lua_State, status: i32) -> bo
             }
             let args = pack(L, base);
             lua_settop(L, base - 1);
-            lua_rawgeti(L, waiters, w);
-            let thread = lua_ref(L, -1);
-            lua_pop(L, 1);
             SCHED.with(|s| {
                 let mut s = s.borrow_mut();
                 s.seq += 1;
@@ -427,20 +437,43 @@ unsafe fn task_await(L: *mut lua_State) -> i32 {
         luaL_error(L, "a task cannot await itself");
     }
     if lua_isyieldable(L) == 0 {
-        // (no thread to suspend, e.g. called from C: run scheduled work here
-        // until the task is done)
-        loop {
-            lua_getfield(L, state, "done");
-            let done = lua_toboolean(L, -1) != 0;
-            lua_pop(L, 1);
-            if done {
-                return async_results(L, state);
-            }
-            if !run_once(L) {
-                luaL_error(L, "await: the task can't finish (nothing is scheduled to resume it)");
-            }
+        wait_here(L, state, "await");
+        return async_results(L, state);
+    }
+    new_token(L);
+    add_waiter(L, state, lua_gettop(L));
+    lua_settop(L, 0);
+    park_and_yield(L)
+}
+
+fn is_done(L: *mut lua_State, state: i32) -> bool {
+    unsafe {
+        lua_getfield(L, state, "done");
+        let done = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        done
+    }
+}
+
+/// No thread to suspend (e.g. called from C): runs scheduled work here
+/// until the task of `state` is done.
+unsafe fn wait_here(L: *mut lua_State, state: i32, what: &str) {
+    while !is_done(L, state) {
+        if !run_once(L) {
+            luaL_error_owned(L, format!("{what}: the task can't finish (nothing is scheduled to resume it)"));
         }
     }
+}
+
+/// Pushes a waiter token for the running thread.
+unsafe fn new_token(L: *mut lua_State) {
+    lua_createtable(L, 0, 1);
+    lua_pushthread(L);
+    lua_setfield(L, -2, "co");
+}
+
+/// Adds the token at `token` to the waiters of the task of `state`.
+unsafe fn add_waiter(L: *mut lua_State, state: i32, token: i32) {
     if lua_getfield(L, state, "waiters") != LUA_TTABLE {
         lua_pop(L, 1);
         lua_newtable(L);
@@ -448,8 +481,135 @@ unsafe fn task_await(L: *mut lua_State) -> i32 {
         lua_setfield(L, state, "waiters");
     }
     let len = lua_objlen(L, -1);
-    lua_pushthread(L);
+    lua_pushvalue(L, token);
     lua_rawseti(L, -2, len + 1);
+    lua_pop(L, 1);
+}
+
+/// `task.all({...})`: a table of each task's first result, in order, once
+/// all have finished; the first failed task (in list order) raises its
+/// error. Values that aren't tasks are their own results.
+unsafe fn task_all(L: *mut lua_State) -> i32 {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 1);
+    lua_newtable(L); // 2: results
+    lua_pushinteger(L, 1); // 3: the next index
+    all_loop(L)
+}
+
+/// (stack: list, results, i)
+unsafe fn all_loop(L: *mut lua_State) -> i32 {
+    loop {
+        let i = lua_tointeger(L, 3);
+        if i > lua_objlen(L, 1) {
+            lua_settop(L, 2);
+            return 1;
+        }
+        lua_rawgeti(L, 1, i);
+        if !async_state(L, 4) {
+            lua_settop(L, 4);
+            lua_rawseti(L, 2, i);
+        } else {
+            let state = lua_gettop(L);
+            if !is_done(L, state) {
+                if lua_tothread(L, 4) == L {
+                    luaL_error(L, "a task cannot await itself");
+                }
+                if lua_isyieldable(L) == 0 {
+                    wait_here(L, state, "task.all");
+                } else {
+                    new_token(L);
+                    add_waiter(L, state, lua_gettop(L));
+                    lua_settop(L, 3);
+                    return park_and_yield(L);
+                }
+            }
+            all_store(L, state, i);
+        }
+        lua_settop(L, 3);
+        lua_pushinteger(L, i + 1);
+        lua_replace(L, 3);
+    }
+}
+
+/// results[i] = the first result of the finished task of `state` (or its
+/// error raised).
+unsafe fn all_store(L: *mut lua_State, state: i32, i: i32) {
+    lua_getfield(L, state, "ok");
+    let ok = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    lua_rawgeti(L, state, 1);
+    if !ok {
+        lua_error(L);
+    }
+    lua_rawseti(L, 2, i);
+}
+
+/// Resumed with ok, results... for task i (stack: list, results, i, ...).
+unsafe fn task_all_cont(L: *mut lua_State, _status: i32) -> i32 {
+    if lua_toboolean(L, 4) == 0 {
+        lua_settop(L, 5);
+        lua_error(L);
+    }
+    let i = lua_tointeger(L, 3);
+    lua_settop(L, 5);
+    lua_rawseti(L, 2, i);
+    lua_settop(L, 3);
+    lua_pushinteger(L, i + 1);
+    lua_replace(L, 3);
+    all_loop(L)
+}
+
+/// `task.race({...})`: the results of the first task to finish (its error
+/// raised if it failed). A finished task or a value that isn't a task
+/// counts as finished at once (the first in list order).
+unsafe fn task_race(L: *mut lua_State) -> i32 {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 1);
+    let n = lua_objlen(L, 1);
+    if n == 0 {
+        luaL_error(L, "task.race: no tasks");
+    }
+    for i in 1..=n {
+        lua_rawgeti(L, 1, i);
+        if !async_state(L, -1) {
+            lua_pop(L, 1);
+            return 1;
+        }
+        let state = lua_gettop(L);
+        if is_done(L, state) {
+            return async_results(L, state);
+        }
+        lua_settop(L, 1);
+    }
+    if lua_isyieldable(L) == 0 {
+        // run scheduled work until one is done
+        loop {
+            for i in 1..=n {
+                lua_rawgeti(L, 1, i);
+                async_state(L, -1);
+                let state = lua_gettop(L);
+                if is_done(L, state) {
+                    return async_results(L, state);
+                }
+                lua_settop(L, 1);
+            }
+            if !run_once(L) {
+                luaL_error(L, "task.race: no task can finish (nothing is scheduled to resume them)");
+            }
+        }
+    }
+    new_token(L);
+    let token = lua_gettop(L);
+    for i in 1..=n {
+        lua_rawgeti(L, 1, i);
+        if lua_tothread(L, -1) == L {
+            luaL_error(L, "a task cannot await itself");
+        }
+        async_state(L, -1);
+        add_waiter(L, lua_gettop(L), token);
+        lua_settop(L, token);
+    }
     lua_settop(L, 0);
     park_and_yield(L)
 }
@@ -486,6 +646,10 @@ pub unsafe fn luaopen_task(L: *mut lua_State) -> i32 {
     set_fn(L, "asyncfn", task_asyncfn);
     lua_pushcclosurek(L, task_await, Some("await"), 0, Some(task_await_cont));
     lua_setfield(L, -2, "await");
+    lua_pushcclosurek(L, task_all, Some("all"), 0, Some(task_all_cont));
+    lua_setfield(L, -2, "all");
+    lua_pushcclosurek(L, task_race, Some("race"), 0, Some(task_await_cont));
+    lua_setfield(L, -2, "race");
     set_fn(L, "desynchronize", task_noop);
     set_fn(L, "synchronize", task_noop);
     lua_setglobal(L, "task");
