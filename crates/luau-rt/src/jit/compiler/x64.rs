@@ -21,6 +21,9 @@ use crate::jit::trace::{ExitValue, Trace};
 use crate::lobject::*;
 use std::mem::offset_of;
 
+#[path = "exit_restore.rs"]
+mod exit_restore;
+
 const TV: i32 = std::mem::size_of::<TValue>() as i32;
 const OFF_TT: i32 = offset_of!(TValue, tt) as i32;
 const OFF_TAGWORD: i32 = offset_of!(TValue, extra) as i32;
@@ -2501,11 +2504,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         }
         let split = t.link_table != 0 && crate::jit::takeover();
         chain_split[k] = Some(split);
+        if split && shared_exit {
+            continue;
+        }
         for e in &sn.entries {
             let part = (split && in_reg_of(e)) as usize;
-            if !(split && shared_exit) {
-                parts[k][part].push((e.slot, e.value.0));
-            }
+            parts[k][part].push((e.slot, e.value.0));
         }
         parts[k][0].sort_unstable();
         parts[k][1].sort_unstable();
@@ -2525,6 +2529,9 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     let mut parent: Vec<[Option<usize>; 2]> = vec![[None, None]; nsnap];
     for k in 0..nsnap {
         let Some(sp) = chain_split[k] else { continue };
+        if sp && shared_exit {
+            continue;
+        }
         for part in 0..2 {
             let mut best: Option<usize> = None;
             // (a snapshot usually extends one of the last few)
@@ -2536,8 +2543,12 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
             parent[k][part] = best;
         }
     }
-    let seg: Vec<[crate::codegen::asm::Label; 2]> = (0..nsnap).map(|_| [a.label(), a.label()]).collect();
+    let seg: Vec<_> = chain_split.iter().map(|&split| {
+        split.filter(|&split| !(split && shared_exit)).map(|_| [a.label(), a.label()])
+    }).collect();
     let final_code = a.label();
+    let shared_cold = a.label();
+    let mut cold_tables = Vec::new();
     // (LUAU_TRACE_NOSHAREDEXIT: every exit stores its register values with
     // its own code)
     let shared_regs = a.label();
@@ -2548,6 +2559,40 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     let mut any_chained = false;
     for (k, sn) in snaps.iter().enumerate() {
         a.bind(stubs[k]);
+        if k < nsnap && shared_exit && chain_split[k] == Some(true) {
+            any_chained = true;
+            let start = stack_data.len();
+            let regs = &mut reg_tables[k];
+            for e in &sn.entries {
+                if in_reg_of(e) {
+                    let ty = t.ty(e.value);
+                    let tag = ty.tag().ok_or("store of a non-Lua value")?;
+                    let extra = if ty == IrType::LightUserdata { LU_TAG_ITERATOR as u32 as u64 } else { 0 };
+                    let (kind, reg) = match home[e.value.index()] {
+                        Home::G(r) => (0, r as u8),
+                        Home::F(x) => (1, x.0),
+                        _ => return Err("register entry without a register".into()),
+                    };
+                    regs.push(RegEntry { slot: e.slot, kind, reg, tagword: ((tag as u32 as u64) << 32) | extra });
+                } else if !stack_restore_entry(&mut stack_data, &home, t, e)? {
+                    store_value(&mut a, &home, t, e.value, R::R13, e.slot as i32 * TV)?;
+                }
+            }
+            if stack_data.len() != start {
+                stack_data.extend_from_slice(&u32::MAX.to_le_bytes());
+                let table = a.label();
+                stack_tables.push((table, start..stack_data.len()));
+                let continuation = a.label();
+                a.lea_label(R::R10, table);
+                a.lea_label(R::R11, continuation);
+                a.jmp(shared_stack);
+                a.bind(continuation);
+            }
+            emit_exit_link(&mut a, t.link_table + k * 8);
+            a.store64_i(R::Rsp, spill_off(EXIT_SLOT), k as i32);
+            a.jmp(if regs.is_empty() { final_code } else { shared_regs });
+            continue;
+        }
         if k < nsnap && chain_split[k].is_some() {
             any_chained = true;
             let own = |part: usize| -> Vec<crate::jit::snapshots::SnapEntry> {
@@ -2559,87 +2604,53 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     .cloned()
                     .collect()
             };
-            let mid = a.label();
             let own0 = own(0);
-            if shared_exit && chain_split[k] == Some(true) {
-                a.bind(seg[k][0]);
-                let start = stack_data.len();
-                for e in &own0 {
-                    if !stack_restore_entry(&mut stack_data, &home, t, e)? {
-                        store_value(&mut a, &home, t, e.value, R::R13, e.slot as i32 * TV)?;
-                    }
-                }
-                if stack_data.len() != start {
-                    stack_data.extend_from_slice(&u32::MAX.to_le_bytes());
-                    let table = a.label();
-                    stack_tables.push((table, start..stack_data.len()));
-                    a.lea_label(R::R10, table);
-                    a.lea_label(R::R11, mid);
-                    a.jmp(shared_stack);
-                }
-            } else if own0.is_empty() && parent[k][0].is_none() {
-                // (nothing stored before the link check: straight there -
-                // the hot path of an exit continued by a side trace)
-                a.bind(seg[k][0]);
+            if own0.is_empty() && parent[k][0].is_none() {
+                // A continuing side trace needs no stores before the link check.
+                a.bind(seg[k].unwrap()[0]);
             } else {
+                let mid = a.label();
                 a.lea_label(R::R11, mid);
-                a.bind(seg[k][0]);
+                a.bind(seg[k].unwrap()[0]);
                 store_entries(&mut a, &home, t, &own0)?;
                 match parent[k][0] {
-                    Some(p) => a.jmp(seg[p][0]),
+                    Some(p) => a.jmp(seg[p].unwrap()[0]),
                     None => a.jmp_r(R::R11),
                 }
+                a.bind(mid);
             }
-            a.bind(mid);
             if t.link_table != 0 {
-                let none = a.label();
-                a.mov_ri64(R::Rax, (t.link_table + k * 8) as u64);
-                a.load(R::Rax, R::Rax, 0);
-                a.test_rr(R::Rax, R::Rax);
-                a.jcc(Cond::E, none);
-                a.jmp_r(R::Rax);
-                a.bind(none);
+                emit_exit_link(&mut a, t.link_table + k * 8);
             }
-            // (the exit's number, for the final block: only once no side
-            // trace took over)
             a.store64_i(R::Rsp, spill_off(EXIT_SLOT), k as i32);
-            a.bind(seg[k][1]);
-            if shared_exit && chain_split[k] == Some(true) {
-                // the values in registers: stored by the shared block from
-                // this exit's table (no code of its own)
-                let mut ents: Vec<RegEntry> = Vec::new();
-                for e in sn.entries.iter().filter(|e| in_reg_of(e)) {
-                    let ty = t.ty(e.value);
-                    let tag = ty.tag().ok_or("store of a non-Lua value")?;
-                    let extra = if ty == IrType::LightUserdata { LU_TAG_ITERATOR as u32 as u64 } else { 0 };
-                    let (kind, reg) = match home[e.value.index()] {
-                        Home::G(r) => (0u8, r as u8),
-                        Home::F(x) => (1u8, x.0),
-                        _ => return Err("register entry without a register".into()),
-                    };
-                    ents.push(RegEntry { slot: e.slot, kind, reg, tagword: ((tag as u32 as u64) << 32) | extra });
-                }
-                if ents.is_empty() {
-                    a.jmp(final_code);
-                } else {
-                    reg_tables[k] = ents;
-                    a.jmp(shared_regs);
-                }
-                continue;
-            }
+            a.bind(seg[k].unwrap()[1]);
             store_entries(&mut a, &home, t, &own(1))?;
             match parent[k][1] {
-                Some(p) => a.jmp(seg[p][1]),
+                Some(p) => a.jmp(seg[p].unwrap()[1]),
                 None => a.jmp(final_code),
             }
             continue;
         }
-        // (the interrupt exit stores the loop-close snapshot)
-        let sid = if k == t.snapshots.len() { back_snap.0 } else { k as u32 };
+        // Interrupts restore the loop-close snapshot. Sunk-table exits
+        // restore every stack value before checking the side-trace link.
+        // A side trace linked here loads all its inputs from the stack.
+        let interrupt = k == nsnap;
+        let sid = if interrupt { back_snap.0 } else { k as u32 };
+        let sinks_here = t.sinks.iter().any(|sk| sk.states.iter().any(|st| st.snap == sid))
+            || sn.entries.iter().any(|e| matches!(t.inst(e.value).op, Op::Sunk));
+        if shared_exit && (interrupt || sinks_here) {
+            let plan = exit_restore::plan(t, &home, sid, sn)?;
+            let table = a.label();
+            cold_tables.push((table, plan));
+            a.lea_label(R::R10, table);
+            let code = tag | sid | if interrupt { 0x8000_0000 } else { 0 };
+            a.store64_i(R::Rsp, spill_off(EXIT_SLOT), code as i32);
+            a.jmp(shared_cold);
+            continue;
+        }
         materialize(&mut a, &home, t, sid, sn)?;
         // (a side trace attached here stores the values held in registers
         // itself: see `jit::takeover`; the predicate is `exit_regs`')
-        let sinks_here = t.sinks.iter().any(|sk| sk.states.iter().any(|st| st.snap == k as u32)) || sn.entries.iter().any(|e| matches!(t.inst(e.value).op, Op::Sunk));
         let in_reg = |e: &crate::jit::snapshots::SnapEntry| -> bool {
             let ty = t.ty(e.value);
             ty.tag().is_some()
@@ -2684,6 +2695,26 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         }
         a.jmp(exit);
     }
+    if !cold_tables.is_empty() {
+        a.bind(shared_cold);
+        exit_restore::emit(&mut a);
+        a.load32(R::Rax, R::Rsp, spill_off(EXIT_SLOT));
+        if t.link_table != 0 {
+            let no_link = a.label();
+            a.cmp32_ri(R::Rax, 0);
+            a.jcc(Cond::L, no_link);
+            a.mov_rr32(R::Rcx, R::Rax);
+            a.and32_ri(R::Rcx, 0xffff);
+            a.mov_ri64(R::R11, t.link_table as u64);
+            a.set_index_scaled(R::Rcx, 3);
+            a.load(R::R11, R::R11, 0);
+            a.test_rr(R::R11, R::R11);
+            a.jcc(Cond::E, no_link);
+            a.jmp_r(R::R11);
+            a.bind(no_link);
+        }
+        a.jmp(exit);
+    }
     if !stack_tables.is_empty() {
         a.bind(shared_stack);
         emit_stack_restore(&mut a);
@@ -2721,6 +2752,13 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
     for (label, range) in stack_tables {
         a.bind(label);
         a.code.extend_from_slice(&stack_data[range]);
+    }
+    for (label, data) in cold_tables {
+        a.bind(label);
+        a.code.reserve(data.len() * 8);
+        for word in data {
+            a.code.extend_from_slice(&word.to_le_bytes());
+        }
     }
     for (label, bits) in side_literals {
         a.bind(label);
@@ -2878,6 +2916,16 @@ fn stack_restore_entry(
     data.extend_from_slice(&value.to_le_bytes());
     data.extend_from_slice(&tagword.to_le_bytes());
     Ok(true)
+}
+
+fn emit_exit_link(a: &mut Asm, cell: usize) {
+    let none = a.label();
+    a.mov_ri64(R::Rax, cell as u64);
+    a.load(R::Rax, R::Rax, 0);
+    a.test_rr(R::Rax, R::Rax);
+    a.jcc(Cond::E, none);
+    a.jmp_r(R::Rax);
+    a.bind(none);
 }
 
 /// Restore the non-register values before consulting the side-trace link.
