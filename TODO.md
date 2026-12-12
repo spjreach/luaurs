@@ -74,7 +74,7 @@ sol (prompt: `prompt-for-sol-4.md`):
   - A weak cache invalidated by the GC epoch avoids remapping and interning repeated short inputs. `string.upper` fell from 28.74 to 13.76 ns per call and `string.lower` from 27.75 to 13.27 ns per call.
   - Interning compares the first and last word of 8–16-byte strings after the existing hash and length checks. The short-concat control went from 67.54 to 62.13 ms over 12 pinned pairs and from 80.16 to 68.89 ms over 14 unpinned pairs.
   - The 64 repository rows averaged 0.993x by paired geomean over 8 pairs. Slower rows did not reproduce consistently in 12 unpinned pairs.
-- [ ] [sol] air (1.14x) and pcmmix (1.09x): profile, fix what is in the runtime.
+- [x] [sol] air and pcmmix. On a cache miss, large global environments resolve present string keys without calling generic indexing. Default method JIT, 11 alternating pairs: air 1341.57 → 1147.74 ms (paired 0.895x, C++ 921.08). The narrow buffer-write experiment for pcmmix showed no repeatable gain and was dropped: 1.0080 → 1.0046 ms (paired 1.004x, 21 pairs).
 - [ ] [sol] binary-trees first iteration (section 5).
 
 ## FFlags: one typed flag registry (idea from the user, 2026-12-06)

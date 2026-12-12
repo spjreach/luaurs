@@ -497,11 +497,26 @@ unsafe fn execute<const SS: bool>(L: *mut lua_State) {
                 if (*n).key.tt() == LUA_TSTRING && (*n).key.value.gc == (*kv).value.gc && !ttisnil(gval(n)) {
                     setobj(ra, gval(n));
                 } else {
-                    let mut g = TValue::NIL;
-                    sethvalue(&mut g, h);
-                    (*L).cachedslot = slot as i32;
-                    protect!(luaV_gettable(L, &g, kv, ra));
-                    patch_c!(pc.sub(2), (*L).cachedslot);
+                    // Large environments can have a hash slot beyond the
+                    // byte-sized instruction cache. Resolve present keys
+                    // directly before entering the generic indexing path.
+                    let found = if (*h).lsizenode > 8 {
+                        luaH_getstr(h, tsvalue(kv))
+                    } else {
+                        luaO_nilobject()
+                    };
+                    if !ttisnil(found) {
+                        let slot = gval2slot(h, found);
+                        (*L).cachedslot = slot;
+                        patch_c!(pc.sub(2), slot);
+                        setobj(ra, found);
+                    } else {
+                        let mut g = TValue::NIL;
+                        sethvalue(&mut g, h);
+                        (*L).cachedslot = slot as i32;
+                        protect!(luaV_gettable(L, &g, kv, ra));
+                        patch_c!(pc.sub(2), (*L).cachedslot);
+                    }
                 }
             }
             x @ OP_SET_GLOBAL => {
