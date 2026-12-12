@@ -117,6 +117,7 @@ unsafe fn setup_state(L: *mut lua_State) {
     lua_pop(L, 1);
     require::luaopen_require(L);
     luau_rt::linit::luaL_openextlibs(L);
+    luau_rt::lfslib::luaopen_fs(L);
     luaL_sandbox(L);
 }
 

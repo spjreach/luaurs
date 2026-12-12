@@ -42,6 +42,7 @@ pub mod lutf8lib;
 pub mod ldblib;
 pub mod lbuflib;
 pub mod lveclib;
+pub mod lfslib;
 pub mod lregex;
 pub mod lintlib;
 pub mod ltasklib;

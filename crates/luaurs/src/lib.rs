@@ -110,6 +110,9 @@ pub struct Options {
     pub sandbox: bool,
     /// Install `task`, `Signal`, `Regex` and the debug extensions. Default: on.
     pub task_library: bool,
+    /// Install `fs` (read and write files and directories). Off by default:
+    /// scripts get disk access only when the host asks for it.
+    pub fs_library: bool,
 }
 
 impl Default for Options {
@@ -120,6 +123,7 @@ impl Default for Options {
             debug_level: 1,
             sandbox: false,
             task_library: true,
+            fs_library: false,
         }
     }
 }
@@ -165,6 +169,9 @@ impl Luau {
             luaL_openlibs(L);
             if opts.task_library {
                 luaL_openextlibs(L);
+            }
+            if opts.fs_library {
+                luau_rt::lfslib::luaopen_fs(L);
             }
             if opts.sandbox {
                 luaL_sandbox(L);

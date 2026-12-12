@@ -282,3 +282,29 @@ fn interpreter_only() {
         .unwrap();
     assert_eq!(r, 500500.0);
 }
+
+#[test]
+fn fs_library_is_opt_in() {
+    let lua = Luau::new();
+    let t: String = lua.load("return type(fs)").eval().unwrap();
+    assert_eq!(t, "nil");
+
+    let lua = Luau::with_options(Options {
+        fs_library: true,
+        ..Options::default()
+    });
+    let dir = std::env::temp_dir().join(format!("luaurs_fs_test_{}", std::process::id()));
+    let dir = dir.to_string_lossy().replace('\\', "/");
+    let code = format!(
+        r#"
+        local dir = "{dir}"
+        fs.writeDir(dir)
+        fs.writeFile(dir .. "/x.txt", "abc")
+        local s = fs.readFile(dir .. "/x.txt")
+        fs.removeDir(dir)
+        return s .. tostring(fs.exists(dir))
+        "#
+    );
+    let r: String = lua.load(code.as_str()).eval().unwrap();
+    assert_eq!(r, "abcfalse");
+}

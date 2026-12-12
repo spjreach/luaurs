@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Read and write files and directories from Luau scripts with the luaurs fs library.">
+<title>fs · luaurs</title>
+<link rel="stylesheet" href="assets/style.css?v=9083592b">
+<script src="assets/search-index.js?v=9083592b" defer></script>
+<script src="assets/site.js?v=9083592b" defer></script>
+</head>
+<body data-page="fs">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><button class="menu icon" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">λ</span>luaurs<span class="brand-divider"></span><span class="brand-docs">Docs</span></a>
+<div class="top-actions"><button class="theme icon" type="button" aria-label="Switch color theme">◐</button><a class="github" href="https://github.com/spjreach/luaurs">GitHub</a></div></header>
+<div class="layout">
+<aside id="sidebar" aria-label="Documentation navigation">
+<div class="search" hidden><label for="site-search">Search documentation</label>
+<div class="search-field"><span aria-hidden="true">⌕</span><input id="site-search" type="search" placeholder="Search docs and functions" autocomplete="off"><kbd>/</kbd></div></div>
+<nav>
+<section class="nav-group">
+<h2>Guide</h2>
+<a href="index.html">Overview</a>
+<a href="start.html">Getting started</a>
+<a href="embedding.html">Embedding in Rust</a>
+<a href="jit.html">JIT guide</a>
+<a href="fflags.html">FFlags</a>
+<a href="architecture.html">Architecture</a>
+<a href="contributing.html">Testing &amp; contributing</a>
+</section>
+<section class="nav-group">
+<h2>Standard library</h2>
+<a href="base.html">Base globals</a>
+<a href="string.html">string</a>
+<a href="table.html">table</a>
+<a href="math.html">math</a>
+<a href="bit32.html">bit32</a>
+<a href="buffer.html">buffer</a>
+<a href="coroutine.html">coroutine</a>
+<a href="utf8.html">utf8</a>
+<a href="os.html">os</a>
+<a href="debug.html">debug</a>
+<a href="vector.html">vector</a>
+</section>
+<section class="nav-group">
+<h2>Additional APIs</h2>
+<a href="extensions.html">Extension overview</a>
+<a href="integer.html">integer</a>
+<a href="class.html">class</a>
+<a href="match.html">match</a>
+<a href="fs.html" aria-current="page">fs</a>
+<a href="task.html">task</a>
+<a href="signal.html">Signal</a>
+<a href="regex.html">Regex</a>
+</section>
+</nav>
+<p class="no-results" hidden role="status">No matches. Try another name.</p>
+</aside>
+<main id="main" tabindex="-1">
+<article>
+<header class="page-header">
+<p class="eyebrow">luaurs extension</p>
+<h1>fs</h1>
+<p class="lead">Read and write files and directories.</p></header>
+<p class="source">Implementation <code>lfslib.rs</code></p>
+<p>The <code>luau</code> CLI opens <code>fs</code> for every script. When embedding, it is off by default so a host never gives scripts disk access by accident: set <code>Options { fs_library: true, ..Options::default() }</code> to install it. Paths are relative to the current directory and use <code>/</code> or <code>\</code>; the function names follow Lune's <code>fs</code>.</p>
+<pre><code class="language-luau">fs.writeDir("out")
+fs.writeFile("out/hello.txt", "hi")
+for _, name in fs.readDir("out") do
+    print(name, fs.metadata("out/" .. name).size)
+end
+fs.removeDir("out")</code></pre>
+<p class="errors"><strong>Errors.</strong> Failures raise <code>fs.&lt;function&gt;: &lt;path&gt;: &lt;reason&gt;</code>, for example <code>fs.readFile: notes.txt: no such file or directory</code>; catch them with <code>pcall</code>. <code>isFile</code>, <code>isDir</code>, <code>exists</code> and <code>metadata</code> on a missing path don't raise.</p>
+<h2 id="functions">Functions</h2>
+<section class="entry" id="fs-readfile">
+<h3><a class="anchor" href="#fs-readfile" aria-label="Link to fs.readFile">#</a><code>fs.readFile</code></h3>
+<p class="signature"><code>fs.readFile(path: string): string</code></p>
+<p>Returns the whole file as a string (bytes as they are, not decoded).</p><pre><code class="language-luau">local text = fs.readFile(&quot;config.json&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-readfilebuffer">
+<h3><a class="anchor" href="#fs-readfilebuffer" aria-label="Link to fs.readFileBuffer">#</a><code>fs.readFileBuffer</code></h3>
+<p class="signature"><code>fs.readFileBuffer(path: string): buffer</code></p>
+<p>Returns the whole file as a buffer.</p><pre><code class="language-luau">local data = fs.readFileBuffer(&quot;image.png&quot;)
+print(buffer.len(data))</code></pre>
+</section>
+<section class="entry" id="fs-writefile">
+<h3><a class="anchor" href="#fs-writefile" aria-label="Link to fs.writeFile">#</a><code>fs.writeFile</code></h3>
+<p class="signature"><code>fs.writeFile(path: string, contents: string | buffer)</code></p>
+<p>Creates the file or replaces its contents.</p><pre><code class="language-luau">fs.writeFile(&quot;out.txt&quot;, &quot;hello
+&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-appendfile">
+<h3><a class="anchor" href="#fs-appendfile" aria-label="Link to fs.appendFile">#</a><code>fs.appendFile</code></h3>
+<p class="signature"><code>fs.appendFile(path: string, contents: string | buffer)</code></p>
+<p>Appends to the file, creating it if it doesn't exist.</p><pre><code class="language-luau">fs.appendFile(&quot;log.txt&quot;, os.date() .. &quot;
+&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-readdir">
+<h3><a class="anchor" href="#fs-readdir" aria-label="Link to fs.readDir">#</a><code>fs.readDir</code></h3>
+<p class="signature"><code>fs.readDir(path: string): {string}</code></p>
+<p>Returns the names of the directory's entries (not full paths), sorted, so runs give the same order everywhere.</p><pre><code class="language-luau">for _, name in fs.readDir(&quot;.&quot;) do
+    print(name)
+end</code></pre>
+</section>
+<section class="entry" id="fs-writedir">
+<h3><a class="anchor" href="#fs-writedir" aria-label="Link to fs.writeDir">#</a><code>fs.writeDir</code></h3>
+<p class="signature"><code>fs.writeDir(path: string)</code></p>
+<p>Creates the directory and any missing parents. Does nothing if it already exists.</p><pre><code class="language-luau">fs.writeDir(&quot;build/out/logs&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-removefile">
+<h3><a class="anchor" href="#fs-removefile" aria-label="Link to fs.removeFile">#</a><code>fs.removeFile</code></h3>
+<p class="signature"><code>fs.removeFile(path: string)</code></p>
+<p>Removes a file.</p><pre><code class="language-luau">fs.removeFile(&quot;out.txt&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-removedir">
+<h3><a class="anchor" href="#fs-removedir" aria-label="Link to fs.removeDir">#</a><code>fs.removeDir</code></h3>
+<p class="signature"><code>fs.removeDir(path: string)</code></p>
+<p>Removes a directory and everything in it.</p><pre><code class="language-luau">fs.removeDir(&quot;build&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-isfile">
+<h3><a class="anchor" href="#fs-isfile" aria-label="Link to fs.isFile">#</a><code>fs.isFile</code></h3>
+<p class="signature"><code>fs.isFile(path: string): boolean</code></p>
+<p>True if the path exists and is a file (symbolic links are followed). Never raises.</p><pre><code class="language-luau">if fs.isFile(&quot;config.json&quot;) then ... end</code></pre>
+</section>
+<section class="entry" id="fs-isdir">
+<h3><a class="anchor" href="#fs-isdir" aria-label="Link to fs.isDir">#</a><code>fs.isDir</code></h3>
+<p class="signature"><code>fs.isDir(path: string): boolean</code></p>
+<p>True if the path exists and is a directory. Never raises.</p><pre><code class="language-luau">if not fs.isDir(&quot;build&quot;) then fs.writeDir(&quot;build&quot;) end</code></pre>
+</section>
+<section class="entry" id="fs-exists">
+<h3><a class="anchor" href="#fs-exists" aria-label="Link to fs.exists">#</a><code>fs.exists</code></h3>
+<p class="signature"><code>fs.exists(path: string): boolean</code></p>
+<p>True if anything exists at the path (a broken symbolic link counts). Never raises.</p><pre><code class="language-luau">print(fs.exists(&quot;README.md&quot;))</code></pre>
+</section>
+<section class="entry" id="fs-metadata">
+<h3><a class="anchor" href="#fs-metadata" aria-label="Link to fs.metadata">#</a><code>fs.metadata</code></h3>
+<p class="signature"><code>fs.metadata(path: string): Metadata</code></p>
+<p>Returns <code>{ exists, kind, size, createdAt, modifiedAt, accessedAt, readOnly }</code>. <code>kind</code> is <code>"file"</code>, <code>"dir"</code> or <code>"symlink"</code> (links are not followed); the times are seconds since 1970 and are absent where the system doesn't record them. For a missing path it returns <code>{ exists = false }</code> instead of raising.</p><pre><code class="language-luau">local m = fs.metadata(&quot;data.bin&quot;)
+if m.exists then print(m.kind, m.size, m.modifiedAt) end</code></pre>
+</section>
+<section class="entry" id="fs-move">
+<h3><a class="anchor" href="#fs-move" aria-label="Link to fs.move">#</a><code>fs.move</code></h3>
+<p class="signature"><code>fs.move(from: string, to: string, overwrite: boolean?)</code></p>
+<p>Renames a file or directory. Raises if <code>to</code> exists, unless <code>overwrite</code> is true.</p><pre><code class="language-luau">fs.move(&quot;draft.txt&quot;, &quot;final.txt&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-copy">
+<h3><a class="anchor" href="#fs-copy" aria-label="Link to fs.copy">#</a><code>fs.copy</code></h3>
+<p class="signature"><code>fs.copy(from: string, to: string, overwrite: boolean?)</code></p>
+<p>Copies a file, or a directory with everything in it. Raises if <code>to</code> exists, unless <code>overwrite</code> is true.</p><pre><code class="language-luau">fs.copy(&quot;assets&quot;, &quot;build/assets&quot;)</code></pre>
+</section>
+<section class="entry" id="fs-cwd">
+<h3><a class="anchor" href="#fs-cwd" aria-label="Link to fs.cwd">#</a><code>fs.cwd</code></h3>
+<p class="signature"><code>fs.cwd(): string</code></p>
+<p>Returns the current working directory.</p><pre><code class="language-luau">print(fs.cwd())</code></pre>
+</section>
+</article>
+<footer>luaurs documentation</footer>
+</main>
+<div class="toc" hidden>
+<nav aria-label="On this page">
+<h2>On this page</h2>
+<div></div>
+</nav></div>
+</div>
+</body>
+</html>
