@@ -593,6 +593,14 @@ pub struct AstExprBinary {
     pub right: AstExpr,
 }
 
+/// luaurs `expr?`: evaluates `expr` to two values; when the first is nil the
+/// enclosing function returns `nil, second`, otherwise the result is the first.
+#[derive(Debug, Clone)]
+pub struct AstExprTry {
+    pub location: Location,
+    pub expr: AstExpr,
+}
+
 /// C++ `AstExprTypeAssertion`: `expr :: annotation`.
 #[derive(Debug, Clone)]
 pub struct AstExprTypeAssertion {
@@ -685,6 +693,8 @@ pub enum AstExpr {
     /// `AstExprIfElse`
     IfElse(Box<AstExprIfElse>),
     Match(Box<AstMatch<AstExpr>>),
+    /// luaurs `expr?` (LuaursTry): the value, or an early `return nil, err`.
+    Try(Box<AstExprTry>),
     /// `AstExprInterpString`
     InterpString(Box<AstExprInterpString>),
     /// `AstExprInstantiate`
@@ -716,6 +726,7 @@ impl AstExpr {
             AstExpr::TypeAssertion(n) => n.location,
             AstExpr::IfElse(n) => n.location,
             AstExpr::Match(n) => n.location,
+            AstExpr::Try(n) => n.location,
             AstExpr::InterpString(n) => n.location,
             AstExpr::Instantiate(n) => n.location,
             AstExpr::Error(n) => n.location,
@@ -839,6 +850,8 @@ pub struct AstStatIf {
     pub location: Location,
     pub has_semicolon: bool,
     pub condition: AstExpr,
+    /// Patterns and then-branch bindings for an experimental if let.
+    pub condition_pattern: Option<AstPatternAlternatives>,
     pub thenbody: Box<AstStatBlock>,
     /// The `else`/`elseif` body; absent for `if ... end`.
     pub elsebody: Option<Box<AstStat>>,
@@ -919,6 +932,8 @@ pub struct AstStatLocal {
     pub has_semicolon: bool,
     pub vars: Vec<Arc<AstLocal>>,
     pub values: Vec<AstExpr>,
+    /// A destructuring pattern whose binding slots index vars.
+    pub pattern: Option<AstPattern>,
     pub is_const: bool,
     pub is_exported: bool,
     /// If this statement exports a binding, the location of `const`/`local`.
@@ -1174,6 +1189,12 @@ pub struct AstMatchArm<T> {
     pub bindings: Vec<Arc<AstLocal>>,
     pub guard: Option<AstExpr>,
     pub body: T,
+}
+
+#[derive(Debug, Clone)]
+pub struct AstPatternAlternatives {
+    pub patterns: Vec<AstPattern>,
+    pub bindings: Vec<Arc<AstLocal>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1788,6 +1809,7 @@ pub trait AstVisitor {
                 self.walk_expr(&node.true_expr);
                 self.walk_expr(&node.false_expr);
             }
+            AstExpr::Try(node) => self.walk_expr(&node.expr),
             AstExpr::Match(node) => {
                 self.walk_expr(&node.scrutinee);
                 for arm in &node.arms {

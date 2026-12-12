@@ -256,6 +256,14 @@ registry! {
         Feature, "", "Enable user-defined classes in parsing, bytecode and the VM";
     LuaursMatch: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
         Feature, "LUAU_MATCH", "Enable experimental match expressions and statements";
+    LuaursDestructure: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_DESTRUCTURE", "Enable experimental destructuring local declarations";
+    LuaursIfLet: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_IFLET", "Enable experimental if let statements";
+    LuaursRanges: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_RANGES", "Enable experimental range loops: for i in a..=b / a..b";
+    LuaursTry: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_TRY", "Enable the experimental ? operator: return nil, err early";
     FixMathNoisePrecision: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Feature, "", "Reduce the inputs to math.noise to its periodic domain";
     HOTLOOP: IntFlag / Int = IntFlag::new(DEFAULT_HOTLOOP as u64, 0, u32::MAX as u64),

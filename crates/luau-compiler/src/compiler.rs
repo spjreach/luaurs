@@ -45,6 +45,11 @@ pub struct CompileOptions {
     pub classes: bool,
     /// Enable the luaurs-only match syntax.
     pub luaurs_match: bool,
+    pub luaurs_destructure: bool,
+    pub luaurs_if_let: bool,
+    pub luaurs_try: bool,
+    /// `for i in a..=b` (lowered by the parser to a numeric for).
+    pub luaurs_ranges: bool,
     /// `vectorLib` / `vectorCtor` / `vectorType`: host-provided vector
     /// constructor (`lib.ctor(...)` or global `ctor(...)`) and type name.
     pub vector_lib: Option<String>,
@@ -62,6 +67,10 @@ impl Default for CompileOptions {
             vector_double: false,
             classes: false,
             luaurs_match: false,
+            luaurs_destructure: false,
+            luaurs_if_let: false,
+            luaurs_try: false,
+            luaurs_ranges: false,
             vector_lib: None,
             vector_ctor: None,
             vector_type: None,
@@ -330,6 +339,11 @@ struct Compiler<'a> {
     /// `localTypes` / `exprTypes` (`buildTypeMap`)
     local_types: HashMap<usize, u8>,
     expr_types: HashMap<usize, crate::types::ExprType<'a>>,
+}
+
+enum PatternFailure<'a> {
+    Branch(&'a mut Vec<usize>),
+    Error,
 }
 
 macro_rules! scoped {
@@ -1366,6 +1380,46 @@ impl<'a> Compiler<'a> {
     }
 
     /// `compileInlineReturn`.
+    /// `expr?`: two values in fresh registers; a nil first value returns
+    /// `nil, second` (from an inlined call, into its result registers).
+    fn compile_expr_try(&mut self, expr: &'a AstExprTry, target: u8) {
+        if !self.options.luaurs_try {
+            CompileError::raise(expr.location, "The ? operator requires LuaursTry");
+        }
+        scoped!(self, {
+            let values = self.alloc_reg(expr.location, 2);
+            self.compile_expr_list_temp(std::slice::from_ref(&expr.expr), values, 2, true);
+            self.set_debug_line(expr.location);
+            let present = self.emit_match_constant_jump(Opcode::JumpXEqKNil, values, 0, true, expr.location);
+            if self.options.optimization_level >= 2 && !self.inline_frames.is_empty() {
+                let (frame_target, count, local_offset) = {
+                    let f = self.inline_frames.last().unwrap();
+                    (f.target, f.target_count, f.local_offset)
+                };
+                for i in 0..count {
+                    if i == 1 {
+                        self.bytecode.emit_abc(Opcode::Move, frame_target + 1, values + 1, 0);
+                    } else {
+                        self.bytecode.emit_abc(Opcode::LoadNil, frame_target + i, 0, 0);
+                    }
+                }
+                self.close_locals(local_offset);
+                let jump_label = self.bytecode.emit_label();
+                self.bytecode.emit_ad(Opcode::Jump, 0, 0);
+                self.inline_frames.last_mut().unwrap().return_jumps.push(jump_label);
+            } else {
+                if self.current_function.unwrap().depth == 0 && self.inline_frames.is_empty() {
+                    self.exports.has_module_return = true;
+                }
+                self.close_locals(0);
+                // (the first value is the nil to return)
+                self.bytecode.emit_abc(Opcode::Return, values, 3, 0);
+            }
+            self.patch_jump(expr.location, present, self.bytecode.emit_label());
+            self.bytecode.emit_abc(Opcode::Move, target, values, 0);
+        });
+    }
+
     fn compile_inline_return(&mut self, stat: &'a AstStatReturn) {
         self.set_debug_line(stat.location);
         let (target, target_count, local_offset) = {
@@ -2370,28 +2424,10 @@ impl<'a> Compiler<'a> {
                 scoped!(self, {
                     let first_local = self.local_stack.len();
                     let bindings = self.alloc_reg(arm.location, arm.bindings.len() as u32);
-                    let mut successes = Vec::new();
-                    let mut failures = Vec::new();
-                    for (index, pattern) in arm.patterns.iter().enumerate() {
-                        self.patch_jumps(arm.location, &failures, self.bytecode.emit_label());
-                        failures.clear();
-                        self.set_debug_line(arm.location);
-                        if arm.patterns.len() > 1 {
-                            // An unsuccessful alternative may have bound some slots.
-                            for slot in 0..arm.bindings.len() {
-                                self.bytecode.emit_abc(Opcode::LoadNil, bindings + slot as u8, 0, 0);
-                            }
-                        }
-                        self.compile_match_pattern(pattern, value, bindings, arm.location, &mut failures);
-                        if index + 1 < arm.patterns.len() {
-                            successes.push(self.bytecode.emit_label());
-                            self.bytecode.emit_ad(Opcode::Jump, 0, 0);
-                        }
-                    }
-                    self.patch_jumps(arm.location, &successes, self.bytecode.emit_label());
-                    for (slot, local) in arm.bindings.iter().enumerate() {
-                        self.push_local(local, bindings + slot as u8, DEFAULT_ALLOC_PC);
-                    }
+                    let failures = self.compile_pattern_alternatives(
+                        &arm.patterns, value, bindings, arm.bindings.len(), arm.location,
+                    );
+                    self.push_pattern_locals(&arm.bindings, bindings);
 
                     let mut guard_failures = Vec::new();
                     if let Some(guard) = &arm.guard {
@@ -2417,24 +2453,62 @@ impl<'a> Compiler<'a> {
         });
     }
 
-    fn compile_match_pattern(
+    fn compile_pattern_alternatives(
+        &mut self,
+        patterns: &'a [AstPattern],
+        value: u8,
+        bindings: u8,
+        binding_count: usize,
+        loc: Location,
+    ) -> Vec<usize> {
+        let mut successes = Vec::new();
+        let mut failures = Vec::new();
+        for (index, pattern) in patterns.iter().enumerate() {
+            self.patch_jumps(loc, &failures, self.bytecode.emit_label());
+            failures.clear();
+            self.set_debug_line(loc);
+            if patterns.len() > 1 {
+                // An unsuccessful alternative may have bound some slots.
+                for slot in 0..binding_count {
+                    self.bytecode.emit_abc(Opcode::LoadNil, bindings + slot as u8, 0, 0);
+                }
+            }
+            self.compile_pattern(pattern, value, bindings, loc, &mut PatternFailure::Branch(&mut failures));
+            if index + 1 < patterns.len() {
+                successes.push(self.bytecode.emit_label());
+                self.bytecode.emit_ad(Opcode::Jump, 0, 0);
+            }
+        }
+        self.patch_jumps(loc, &successes, self.bytecode.emit_label());
+        failures
+    }
+
+    fn push_pattern_locals(&mut self, locals: &[Arc<AstLocal>], registers: u8) {
+        for (slot, local) in locals.iter().enumerate() {
+            self.push_local(local, registers + slot as u8, DEFAULT_ALLOC_PC);
+        }
+    }
+
+    fn compile_pattern(
         &mut self,
         pattern: &'a AstPattern,
         value: u8,
         bindings: u8,
         loc: Location,
-        failures: &mut Vec<usize>,
+        failure: &mut PatternFailure<'_>,
     ) {
         scoped!(self, {
             match pattern {
                 AstPattern::Wildcard => {}
                 AstPattern::Bind { slot, type_name } => {
                     if let Some(name) = type_name {
-                        failures.push(self.compile_match_type_test(value, name, lbf::TYPEOF, loc));
+                        let PatternFailure::Branch(failures) = failure else { unreachable!() };
+                        failures.push(self.compile_pattern_type_test(value, name, lbf::TYPEOF, loc));
                     }
                     self.bytecode.emit_abc(Opcode::Move, bindings + *slot as u8, value, 0);
                 }
                 AstPattern::Literal(expr) => {
+                    let PatternFailure::Branch(failures) = failure else { unreachable!() };
                     let failure = match expr {
                         AstExpr::ConstantNil(_) => self.emit_match_constant_jump(Opcode::JumpXEqKNil, value, 0, true, loc),
                         AstExpr::ConstantBool(b) => {
@@ -2461,7 +2535,8 @@ impl<'a> Compiler<'a> {
                     failures.push(failure);
                 }
                 AstPattern::Range { start, end, inclusive } => {
-                    failures.push(self.compile_match_type_test(value, "number", lbf::TYPE, loc));
+                    let PatternFailure::Branch(failures) = failure else { unreachable!() };
+                    failures.push(self.compile_pattern_type_test(value, "number", lbf::TYPE, loc));
                     let bound = self.alloc_reg(loc, 1);
                     self.compile_expr_temp(start, bound);
                     failures.push(self.bytecode.emit_label());
@@ -2473,7 +2548,12 @@ impl<'a> Compiler<'a> {
                     self.bytecode.emit_aux(u32::from(bound));
                 }
                 AstPattern::Table(fields) => {
-                    failures.push(self.compile_match_type_test(value, "table", lbf::TYPE, loc));
+                    match failure {
+                        PatternFailure::Branch(failures) => {
+                            failures.push(self.compile_pattern_type_test(value, "table", lbf::TYPE, loc));
+                        }
+                        PatternFailure::Error => self.compile_destructure_table_check(value, loc),
+                    }
                     for (key, field) in fields {
                         scoped!(self, {
                             let result = self.alloc_reg(loc, 1);
@@ -2486,7 +2566,9 @@ impl<'a> Compiler<'a> {
                                     }
                                     self.bytecode.emit_abc(Opcode::GetTableKs, result, value, BytecodeBuilder::get_string_hash(text) as u8);
                                     self.bytecode.emit_aux(cid as u32);
-                                    failures.push(self.emit_match_constant_jump(Opcode::JumpXEqKNil, result, 0, false, loc));
+                                    if let PatternFailure::Branch(failures) = failure {
+                                        failures.push(self.emit_match_constant_jump(Opcode::JumpXEqKNil, result, 0, false, loc));
+                                    }
                                 }
                                 AstPatternKey::Index(index) if *index <= 256 => {
                                     self.bytecode.emit_abc(Opcode::GetTableN, result, value, (*index - 1) as u8);
@@ -2496,7 +2578,7 @@ impl<'a> Compiler<'a> {
                                     self.bytecode.emit_abc(Opcode::GetTable, result, value, result);
                                 }
                             }
-                            self.compile_match_pattern(field, result, bindings, loc, failures);
+                            self.compile_pattern(field, result, bindings, loc, failure);
                         });
                     }
                 }
@@ -2504,23 +2586,48 @@ impl<'a> Compiler<'a> {
         });
     }
 
-    fn compile_match_type_test(&mut self, value: u8, name: &str, builtin: i32, loc: Location) -> usize {
+    fn compile_pattern_type_test(&mut self, value: u8, name: &str, builtin: i32, loc: Location) -> usize {
         scoped!(self, {
             let call = self.alloc_reg(loc, 2);
-            // Use the same FASTCALL/global fallback convention as explicit Luau builtin calls.
-            // The synthesized global bypasses lexical bindings called type or typeof.
-            let fastcall = self.bytecode.emit_label();
-            self.bytecode.emit_abc(Opcode::FastCall1, builtin as u8, value, 0);
-            self.bytecode.emit_abc(Opcode::Move, call + 1, value, 0);
-            let global = AstName(if builtin == lbf::TYPE { "type" } else { "typeof" });
-            self.compile_expr_global(&AstExprGlobal { location: loc, name: global }, call);
-            if !self.bytecode.patch_skip_c(fastcall, self.bytecode.emit_label()) {
-                jump_limit(loc);
-            }
-            self.bytecode.emit_abc(Opcode::Call, call, 2, 2);
+            self.compile_pattern_type(value, builtin, call, loc);
             let expected = self.bytecode.add_constant_string(name.as_bytes());
             self.emit_match_constant_jump(Opcode::JumpXEqKS, call, expected, true, loc)
         })
+    }
+
+    fn compile_pattern_type(&mut self, value: u8, builtin: i32, call: u8, loc: Location) {
+        // Use the same FASTCALL/global fallback convention as explicit Luau builtin calls.
+        // The synthesized global bypasses lexical bindings called type or typeof.
+        let fastcall = self.bytecode.emit_label();
+        self.bytecode.emit_abc(Opcode::FastCall1, builtin as u8, value, 0);
+        self.bytecode.emit_abc(Opcode::Move, call + 1, value, 0);
+        let global = AstName(if builtin == lbf::TYPE { "type" } else { "typeof" });
+        self.compile_expr_global(&AstExprGlobal { location: loc, name: global }, call);
+        if !self.bytecode.patch_skip_c(fastcall, self.bytecode.emit_label()) {
+            jump_limit(loc);
+        }
+        self.bytecode.emit_abc(Opcode::Call, call, 2, 2);
+    }
+
+    fn compile_destructure_table_check(&mut self, value: u8, loc: Location) {
+        scoped!(self, {
+            let call = self.alloc_reg(loc, 3);
+            let type_reg = call + 2;
+            self.compile_pattern_type(value, lbf::TYPE, type_reg - 1, loc);
+            let table = self.bytecode.add_constant_string(b"table");
+            let success = self.emit_match_constant_jump(Opcode::JumpXEqKS, type_reg - 1, table, false, loc);
+            self.bytecode.emit_abc(Opcode::Move, type_reg, type_reg - 1, 0);
+            let prefix = self.bytecode.add_constant_string(b"cannot destructure ");
+            if prefix < 0 {
+                const_limit(loc);
+            }
+            self.emit_load_k(call + 1, prefix);
+            self.bytecode.emit_abc(Opcode::Concat, call + 1, call + 1, type_reg);
+            self.compile_expr_global(&AstExprGlobal { location: loc, name: AstName("error") }, call);
+            self.bytecode.emit_ad(Opcode::LoadN, call + 2, 1); // error level: the destructuring line
+            self.bytecode.emit_abc(Opcode::Call, call, 3, 1);
+            self.patch_jump(loc, success, self.bytecode.emit_label());
+        });
     }
 
     fn emit_match_constant_jump(&mut self, opcode: Opcode, value: u8, constant: i32, negate: bool, loc: Location) -> usize {
@@ -3028,6 +3135,7 @@ impl<'a> Compiler<'a> {
             AstExpr::Unary(u) => self.compile_expr_unary(u, target),
             AstExpr::Binary(b) => self.compile_expr_binary(node, b, target, target_temp),
             AstExpr::TypeAssertion(t) => self.compile_expr(&t.expr, target, target_temp),
+            AstExpr::Try(t) => self.compile_expr_try(t, target),
             AstExpr::IfElse(ie) => self.compile_expr_if_else(ie, target, target_temp),
             AstExpr::Match(node) => self.compile_match(node, |compiler, body| {
                 if let Some(body) = body {
@@ -3445,7 +3553,53 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn compile_stat_if_let(&mut self, stat: &'a AstStatIf, pattern: &'a AstPatternAlternatives) {
+        if !self.options.luaurs_if_let {
+            CompileError::raise(stat.location, "If let syntax requires LuaursIfLet");
+        }
+        let first_local = self.local_stack.len();
+        let then_terminates = self.always_terminates_block(&stat.thenbody);
+        let failures = scoped!(self, {
+            let value = self.alloc_reg(stat.location, 1);
+            self.compile_expr_temp(&stat.condition, value);
+            let bindings = self.alloc_reg(stat.location, pattern.bindings.len() as u32);
+            let failures = self.compile_pattern_alternatives(
+                &pattern.patterns, value, bindings, pattern.bindings.len(), stat.location,
+            );
+            self.push_pattern_locals(&pattern.bindings, bindings);
+            self.compile_block_stat(&stat.thenbody);
+            if !then_terminates {
+                self.close_locals(first_local);
+            }
+            self.pop_locals(first_local);
+            failures
+        });
+
+        if !failures.is_empty() {
+            if let Some(else_body) = &stat.elsebody {
+                let join = if then_terminates {
+                    None
+                } else {
+                    let jump = self.bytecode.emit_label();
+                    self.bytecode.emit_ad(Opcode::Jump, 0, 0);
+                    Some(jump)
+                };
+                self.patch_jumps(stat.location, &failures, self.bytecode.emit_label());
+                self.compile_stat(else_body);
+                if let Some(jump) = join {
+                    self.patch_jump(stat.location, jump, self.bytecode.emit_label());
+                }
+            } else {
+                self.patch_jumps(stat.location, &failures, self.bytecode.emit_label());
+            }
+        }
+    }
+
     fn compile_stat_if(&mut self, stat: &'a AstStatIf) {
+        if let Some(pattern) = &stat.condition_pattern {
+            self.compile_stat_if_let(stat, pattern);
+            return;
+        }
         if self.is_constant_false(&stat.condition) {
             if let Some(e) = &stat.elsebody {
                 self.compile_stat(e);
@@ -3720,6 +3874,19 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_stat_local(&mut self, stat: &'a AstStatLocal) {
+        if let Some(pattern) = &stat.pattern {
+            if !self.options.luaurs_destructure {
+                CompileError::raise(stat.location, "Destructuring local syntax requires LuaursDestructure");
+            }
+            let bindings = self.alloc_reg(stat.location, stat.vars.len() as u32);
+            scoped!(self, {
+                let value = self.alloc_reg(stat.location, 1);
+                self.compile_expr_temp(&stat.values[0], value);
+                self.compile_pattern(pattern, value, bindings, stat.location, &mut PatternFailure::Error);
+            });
+            self.push_pattern_locals(&stat.vars, bindings);
+            return;
+        }
         if self.options.optimization_level >= 1 && self.are_locals_redundant(stat) {
             return;
         }
@@ -4718,7 +4885,15 @@ pub fn compile_source(source: &[u8], options: CompileOptions) -> Vec<u8> {
     let arena = ArenaScope(fastalloc::arena_begin());
     let names = luau_ast::name_table::AstNameTable::new();
     let mut names = names;
-    let parsed = luau_ast::parser::parse_with_match(source, &mut names, options.luaurs_match);
+    let parsed = luau_ast::parser::parse_with_patterns(
+        source,
+        &mut names,
+        options.luaurs_match,
+        options.luaurs_destructure,
+        options.luaurs_if_let,
+        options.luaurs_ranges,
+        options.luaurs_try,
+    );
     fastalloc::arena_end();
     let result = if let Some(e) = parsed.errors.first() {
         Err(format!(":{}: {}", e.location.begin.line + 1, e.message))

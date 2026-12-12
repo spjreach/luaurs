@@ -466,6 +466,7 @@ impl<'a> Visitor<'a> for TypeMapVisitor<'a, '_> {
                 }
                 true
             }
+            AstStat::Local(n) if n.pattern.is_some() => true,
             AstStat::Local(n) => {
                 for e in &n.values {
                     walk_expr(self, e);

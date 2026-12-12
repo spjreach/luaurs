@@ -73,6 +73,10 @@ pub fn copts() -> CompileOptions {
         vector_double: false,
         classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
         luaurs_match: luau_ast::parser::LUAURS_MATCH.get(),
+        luaurs_destructure: luau_ast::parser::LUAURS_DESTRUCTURE.get(),
+        luaurs_if_let: luau_ast::parser::LUAURS_IF_LET.get(),
+        luaurs_try: luau_ast::parser::LUAURS_TRY.get(),
+        luaurs_ranges: luau_ast::parser::LUAURS_RANGES.get(),
         ..Default::default()
     }
 }

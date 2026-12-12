@@ -192,11 +192,12 @@ luaurs-only syntax, each behind its own feature flag in the registry (off by def
   end
   ```
   Patterns: literals, several per arm (`1, 2, 3`), inclusive/exclusive ranges (`a..=b`, `a..b`), table destructuring with bindings (`{ x = n, y = _ }`, `{ first, second }` for array parts), type tests with a binding (`s: string`, checked with `typeof`), `_`, and an `if` guard. Arms are tried in order; with no `else` and no matching arm the result is `nil` (a statement form does nothing). Lowers to a chain of comparisons and jumps.
-- [ ] [Claude] **Destructuring `local`** (`LuaursDestructure`): `local { x, y } = point`, `local { name = n, age = a } = person`, using the same pattern code as `match`.
-- [ ] [Claude] **`if let`** (`LuaursIfLet`): `if let { x = n } = v then ... end`, true when the pattern matches; its bindings are scoped to the `then` block.
+- [x] [Claude] **Destructuring `local`** (`LuaursDestructure`, 2026-12-12): `local { name = n, age = a } = person`, `local { first, second } = list` (positions, as in `match`), nested, `_`. Nothing is tested (missing fields give nil); a non-table raises `cannot destructure <type>` with the line. `tests/conformance/luaurs_destructure.luau`.
+- [x] [Claude] **`if let`** (`LuaursIfLet`, 2026-12-12): `if let pattern = v then ... elseif let ... else ... end`, the same patterns as a `match` arm, bindings scoped to the `then` block; `let(x)` stays a call. `tests/conformance/luaurs_iflet.luau`.
 - [ ] [Claude/sol] **`async` / `await`** (`LuaursAsync`): `async function f(...)` returns a task without running it to completion; `await expr` suspends the caller until that task finishes and returns its results, rethrowing its error. Built on coroutines and the existing `task` library (`ltasklib.rs`), outside a coroutine `await` runs the scheduler until the task is done. Also `task.all({...})` and `task.race({...})`.
-- [ ] [Claude] **Ranges in numeric `for`** (`LuaursRanges`): `for i in 1..=10 do` and `for i in 0..n do` lower to `FORNPREP`/`FORNLOOP` (same speed as `for i = a, b`).
-- [ ] [Claude] **`?` early return** (`LuaursTry`): `local v = f()?` returns `nil, err` from the current function when `f` returns `nil, err`, like Rust's `?` on `Option`/`Result`.
+- [x] [Claude] **Ranges in numeric `for`** (`LuaursRanges`, 2026-12-12): the parser rewrites `for i in a..=b do` / `a..b` into `for i = a, b` / `a, b - 1`, so the same `FORNPREP`/`FORNLOOP` code. `tests/conformance/luaurs_ranges.luau`.
+- [x] [Claude] **`?` early return** (`LuaursTry`, 2026-12-12): `expr?` returns `nil, err` from the current function when the first value is nil (from an inlined function: from that function only). Any expression. `tests/conformance/luaurs_try.luau`.
+- All four: documented in `docs/match.html`; tested at -O0/-O1/-O2, interpreter, method JIT and tracing (hot-loop 1); bytecode with the flags off identical to C++ (`bccheck.sh`, 9 settings).
 - [ ] Later, if the ones above are used: `enum` declarations with payloads (`enum Shape { Circle(r), Rect(w, h) }`) matched by `match`, built on the class runtime.
 
 ## Rules for any change

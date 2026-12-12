@@ -135,14 +135,42 @@ impl ParseResult {
 /// Parse a chunk of Luau source.
 pub fn parse(source: &[u8], names: &mut AstNameTable) -> ParseResult {
     luau_common::fflags::initialize();
-    parse_with_match(source, names, LUAURS_MATCH.get())
+    parse_with_patterns(
+        source,
+        names,
+        LUAURS_MATCH.get(),
+        LUAURS_DESTRUCTURE.get(),
+        LUAURS_IF_LET.get(),
+        LUAURS_RANGES.get(),
+        LUAURS_TRY.get(),
+    )
 }
 
 /// Parse with an explicit setting for the experimental match syntax.
 pub fn parse_with_match(source: &[u8], names: &mut AstNameTable, luaurs_match: bool) -> ParseResult {
+    parse_with_patterns(source, names, luaurs_match, false, false, false, false)
+}
+
+/// Parse with explicit settings for the experimental pattern syntax.
+pub fn parse_with_patterns(
+    source: &[u8],
+    names: &mut AstNameTable,
+    luaurs_match: bool,
+    luaurs_destructure: bool,
+    luaurs_if_let: bool,
+    luaurs_ranges: bool,
+    luaurs_try: bool,
+) -> ParseResult {
     let hot_comments = scan_hot_comments(source, names);
     let mut parser = Parser::new(source, names);
     parser.luaurs_match = luaurs_match.then(Default::default);
+    parser.luaurs_destructure = luaurs_destructure;
+    parser.luaurs_if_let = luaurs_if_let;
+    parser.luaurs_ranges = luaurs_ranges;
+    // `1..=5` lexes as `1` `..=` `5`, not as a malformed number `1..`: only
+    // source that was a syntax error before reads differently
+    parser.lexer.pattern_numbers |= luaurs_ranges;
+    parser.luaurs_try = luaurs_try;
     let result = parser.parse_chunk();
     let end_line = parser.lexer.current().location.end.line as usize;
     let fenv_use = (!parser.fenv_hidden).then_some((parser.fenv_get, parser.fenv_set));
@@ -177,6 +205,14 @@ pub fn parse_with_match(source: &[u8], names: &mut AstNameTable, luaurs_match: b
 // (the error is boxed: a parse result is then two words, returned in
 // registers, instead of going through memory on every recursive call)
 type PResult<T> = Result<T, Box<ParseError>>;
+type PatternBindings = Vec<(AstName, Location, Option<Box<AstType>>)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatternMode {
+    Match,
+    Destructure,
+}
+
 type MatchProbes = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u32, bool>>>;
 
 pub struct Parser<'src, 'names> {
@@ -196,6 +232,10 @@ pub struct Parser<'src, 'names> {
     lexer: Lexer<'src, 'names>,
     /// Enabled parsers share lookahead results with their speculative cursors.
     luaurs_match: Option<MatchProbes>,
+    luaurs_destructure: bool,
+    luaurs_if_let: bool,
+    luaurs_ranges: bool,
+    luaurs_try: bool,
     function_depth: usize,
     loop_depth: usize,
     /// Lexical scopes, innermost last, used for `shadow` links.
@@ -228,7 +268,10 @@ pub struct Parser<'src, 'names> {
 
 /// `FFlag::DebugLuauUserDefinedClasses`: parse `class` declarations.
 pub use luau_common::fflags::DebugLuauUserDefinedClasses as USER_DEFINED_CLASSES;
-pub use luau_common::fflags::LuaursMatch as LUAURS_MATCH;
+pub use luau_common::fflags::{
+    LuaursDestructure as LUAURS_DESTRUCTURE, LuaursIfLet as LUAURS_IF_LET, LuaursMatch as LUAURS_MATCH,
+    LuaursRanges as LUAURS_RANGES, LuaursTry as LUAURS_TRY,
+};
 
 fn classes_enabled() -> bool {
     USER_DEFINED_CLASSES.get()
@@ -279,6 +322,10 @@ impl<'src, 'names> Parser<'src, 'names> {
             source,
             lexer,
             luaurs_match: None,
+            luaurs_destructure: false,
+            luaurs_if_let: false,
+            luaurs_ranges: false,
+            luaurs_try: false,
             function_depth: 0,
             loop_depth: 0,
             scopes: vec![Vec::new()],
@@ -821,8 +868,20 @@ impl<'src, 'names> Parser<'src, 'names> {
         self.advance();
         self.push_scope();
 
+        let mut condition_pattern = None;
         let (condition, condition_local, condition_is_const, condition_keyword_location, condition_equals_location) =
-            self.parse_condition("if")?;
+            if self.luaurs_if_let && self.cur_name() == Some("let") && self.starts_if_let() {
+                let let_location = self.cur_lexeme().location;
+                let (patterns, bindings) = self.parse_pattern_alternatives()?;
+                let equals_location = self.cur_lexeme().location;
+                self.expect_char(b'=', "in if let")?;
+                let value = self.parse_expr()?;
+                let bindings = self.declare_pattern_bindings(bindings);
+                condition_pattern = Some(AstPatternAlternatives { patterns, bindings });
+                (value, None, false, Some(let_location), Some(equals_location))
+            } else {
+                self.parse_condition("if")?
+            };
 
         let then_location = Some(self.cur_lexeme().location);
         let match_then = self.cur_lexeme();
@@ -835,7 +894,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             b
         };
 
-        // The condition binding (`if local x = ...`) is visible in the then
+        // Condition bindings are visible in the then
         // branch only, so drop its scope before parsing `elseif`/`else`.
         self.pop_scope();
 
@@ -844,7 +903,7 @@ impl<'src, 'names> Parser<'src, 'names> {
 
         if matches!(self.cur(), LexemeType::Reserved(Kw::ELSEIF)) {
             else_location = Some(self.cur_lexeme().location);
-            elsebody = Some(Box::new(self.parse_if_statement_from_elseif()?));
+            elsebody = Some(Box::new(self.parse_if_statement()?));
         } else if matches!(self.cur(), LexemeType::Reserved(Kw::ELSE)) {
             else_location = Some(self.cur_lexeme().location);
             let match_else = self.cur_lexeme();
@@ -869,73 +928,8 @@ impl<'src, 'names> Parser<'src, 'names> {
         Ok(AstStat::If(Box::new(AstStatIf {
             location: Location::new(begin, end),
             has_semicolon,
-            condition: condition,
-            thenbody: Box::new(thenbody),
-            elsebody,
-            then_location,
-            else_location,
-            condition_local,
-            condition_is_const,
-            condition_keyword_location,
-            condition_equals_location,
-        })))
-    }
-
-    /// Parses an `elseif` continuation: the `elseif` token is current.
-    fn parse_if_statement_from_elseif(&mut self) -> PResult<AstStat> {
-        let begin = self.cur_lexeme().location.begin;
-        self.advance();
-        self.push_scope();
-
-        let (condition, condition_local, condition_is_const, condition_keyword_location, condition_equals_location) =
-            self.parse_condition("if")?;
-
-        let then_location = Some(self.cur_lexeme().location);
-        let match_then = self.cur_lexeme();
-        self.expect_kw(Kw::THEN, "if statement")?;
-
-        let thenbody = {
-            self.push_scope();
-            let b = self.parse_block()?;
-            self.pop_scope();
-            b
-        };
-
-        // As in `parse_if_statement`: the elseif binding is scoped to its own
-        // then-branch.
-        self.pop_scope();
-
-        let mut elsebody: Option<Box<AstStat>> = None;
-        let mut else_location = None;
-
-        if matches!(self.cur(), LexemeType::Reserved(Kw::ELSEIF)) {
-            else_location = Some(self.cur_lexeme().location);
-            elsebody = Some(Box::new(self.parse_if_statement_from_elseif()?));
-        } else if matches!(self.cur(), LexemeType::Reserved(Kw::ELSE)) {
-            else_location = Some(self.cur_lexeme().location);
-            let match_else = self.cur_lexeme();
-            self.advance();
-            self.push_scope();
-            let block = self.parse_block()?;
-            self.pop_scope();
-            self.expect_match_end(Kw::END, &match_else)?;
-            elsebody = Some(Box::new(AstStat::Block(Box::new(AstStatBlock {
-                location: block.location,
-                has_semicolon: false,
-                body: block.body,
-                has_end: true,
-            }))));
-        } else {
-            self.expect_match_end(Kw::END, &match_then)?;
-        }
-
-        let has_semicolon = self.skip_semicolon();
-        let end = self.lexer.previous_location().end;
-
-        Ok(AstStat::If(Box::new(AstStatIf {
-            location: Location::new(begin, end),
-            has_semicolon,
-            condition: condition,
+            condition,
+            condition_pattern,
             thenbody: Box::new(thenbody),
             elsebody,
             then_location,
@@ -1060,6 +1054,61 @@ impl<'src, 'names> Parser<'src, 'names> {
             })));
         }
 
+        // `for i in a..=b do` / `for i in a..b do` (LuaursRanges): a numeric
+        // for from a to b (or b - 1), so the same FORNPREP/FORNLOOP code.
+        if self.luaurs_ranges && self.cur() == LexemeType::Reserved(Kw::IN) && self.starts_range_for() {
+            self.advance(); // in
+            self.push_scope();
+            // (tighter than `..`, so `a + 1..n * 2` splits at the range)
+            let from = self.parse_binary_expr(5)?;
+            let inclusive = if self.cur() == LexemeType::ConcatAssign {
+                self.advance();
+                true
+            } else {
+                self.advance(); // ..
+                self.accept_char(b'=')
+            };
+            let end = self.parse_binary_expr(5)?;
+            let to = if inclusive {
+                end
+            } else {
+                let location = end.location();
+                AstExpr::Binary(Box::new(AstExprBinary {
+                    location,
+                    op: AstExprBinaryOp::Sub,
+                    left: end,
+                    right: AstExpr::ConstantNumber(Box::new(AstExprConstantNumber {
+                        location,
+                        value: 1.0,
+                        parse_result: ConstantNumberParseResult::Ok,
+                    })),
+                }))
+            };
+            let do_location = self.cur_lexeme().location;
+            let match_do = self.cur_lexeme();
+            self.expect_kw(Kw::DO, "for loop")?;
+            self.loop_depth += 1;
+            let var = self.declare_local(first_name, first_loc, false, first_annotation);
+            self.push_scope();
+            let body = self.parse_block()?;
+            self.pop_scope();
+            self.loop_depth -= 1;
+            self.expect_match_end(Kw::END, &match_do)?;
+            self.pop_scope();
+            let has_semicolon = self.skip_semicolon();
+            return Ok(AstStat::For(Box::new(AstStatFor {
+                location: Location::new(begin, self.lexer.previous_location().end),
+                has_semicolon,
+                var,
+                from,
+                to,
+                step: None,
+                body: Box::new(body),
+                has_do: true,
+                do_location,
+            })));
+        }
+
         // generic for: parse the remaining names first (they are not in scope
         // for the iterator expressions), then declare them.
         let mut names = vec![(first_name, first_loc, first_annotation)];
@@ -1112,6 +1161,27 @@ impl<'src, 'names> Parser<'src, 'names> {
         let begin = self.cur_lexeme().location.begin;
         self.advance();
 
+        if self.luaurs_destructure && !self.export_pending && self.cur() == LexemeType::Char(b'{') {
+            let mut bindings = Vec::new();
+            let pattern = self.parse_pattern(PatternMode::Destructure, &mut bindings, &mut Default::default())?;
+            let equals_sign_location = Some(self.cur_lexeme().location);
+            self.expect_char(b'=', "in destructuring local")?;
+            let value = self.parse_expr()?;
+            let vars = self.declare_pattern_bindings(bindings);
+            let has_semicolon = self.skip_semicolon();
+            return Ok(AstStat::Local(Box::new(AstStatLocal {
+                location: Location::new(begin, self.lexer.previous_location().end),
+                has_semicolon,
+                vars,
+                values: vec![value],
+                pattern: Some(pattern),
+                is_const: false,
+                is_exported: false,
+                keyword_location: None,
+                equals_sign_location,
+            })));
+        }
+
         if self.accept_kw(Kw::FUNCTION) {
             // diagnostics point at `local` when it is on the same line
             if self.match_fn.location.begin.line == begin.line {
@@ -1163,6 +1233,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             has_semicolon,
             vars: locals,
             values,
+            pattern: None,
             is_const: false,
             is_exported: false,
             keyword_location: None,
@@ -1233,6 +1304,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             has_semicolon,
             vars: locals,
             values,
+            pattern: None,
             is_const: true,
             is_exported: false,
             keyword_location: Some(keyword_location),
@@ -2168,6 +2240,14 @@ impl<'src, 'names> Parser<'src, 'names> {
                     }));
                 }
 
+                // `f()?` (LuaursTry). `?` can't follow an expression in
+                // Luau otherwise, so this changes no valid program.
+                LexemeType::Char(b'?') if self.luaurs_try => {
+                    let end = self.cur_lexeme().location.end;
+                    self.advance();
+                    expr = AstExpr::Try(Box::new(AstExprTry { location: Location::new(expr.location().begin, end), expr }));
+                }
+
                 LexemeType::DoubleColon => {
                     self.advance();
                     let annotation = self.parse_type()?;
@@ -2398,15 +2478,50 @@ impl<'src, 'names> Parser<'src, 'names> {
             return result;
         }
 
-        // A failed probe must leave the real cursor, scopes, and parse statistics intact.
-        let mut names = AstNameTable::new();
-        let mut probe = Parser::with_lexer(self.source, self.lexer.fork(&mut names));
-        probe.luaurs_match = Some(cache.clone());
-        probe.recursion = self.recursion;
-        probe.vararg = self.vararg;
-        let result = check(&mut probe);
+        let result = self.probe(check);
         cache.borrow_mut().insert(offset, result);
         result
+    }
+
+    fn probe(&self, check: impl FnOnce(&mut Parser<'_, '_>) -> bool) -> bool {
+        // A failed probe leaves the real cursor, scopes, and parse statistics intact.
+        let mut names = AstNameTable::new();
+        let mut probe = Parser::with_lexer(self.source, self.lexer.fork(&mut names));
+        probe.luaurs_match = self.luaurs_match.clone();
+        probe.luaurs_destructure = self.luaurs_destructure;
+        probe.luaurs_if_let = self.luaurs_if_let;
+        probe.luaurs_ranges = self.luaurs_ranges;
+        probe.luaurs_try = self.luaurs_try;
+        probe.recursion = self.recursion;
+        probe.vararg = self.vararg;
+        check(&mut probe)
+    }
+
+    /// At `in`: is this `in a..b do` / `in a..=b do`?
+    fn starts_range_for(&self) -> bool {
+        self.probe(|probe| {
+            probe.advance();
+            if probe.parse_binary_expr(5).is_err() {
+                return false;
+            }
+            match probe.cur() {
+                LexemeType::ConcatAssign => {
+                    probe.advance();
+                }
+                LexemeType::Dot2 => {
+                    probe.advance();
+                    probe.accept_char(b'=');
+                }
+                _ => return false,
+            }
+            probe.parse_binary_expr(5).is_ok() && probe.cur() == LexemeType::Reserved(Kw::DO)
+        })
+    }
+
+    fn starts_if_let(&self) -> bool {
+        self.probe(|probe| {
+            probe.parse_pattern_alternatives().is_ok() && probe.cur() == LexemeType::Char(b'=')
+        })
     }
 
     fn starts_match(&mut self) -> bool {
@@ -2450,43 +2565,61 @@ impl<'src, 'names> Parser<'src, 'names> {
     }
 
     fn parse_match_header(&mut self) -> PResult<(Vec<AstPattern>, Vec<Arc<AstLocal>>, Option<AstExpr>)> {
-        self.lexer.pattern_numbers = true;
-        self.advance(); // when
-        let mut patterns = Vec::new();
-        let mut bindings = Vec::new();
-        loop {
-            patterns.push(self.parse_pattern(&mut bindings, &mut Default::default())?);
-            if !self.accept_char(b',') {
-                break;
-            }
-        }
-        self.lexer.pattern_numbers = false;
-
-        let export_pending = std::mem::replace(&mut self.export_pending, false);
-        let bindings = bindings.into_iter().map(|(name, loc)| self.declare_local(name, loc, false, None)).collect();
-        self.export_pending = export_pending;
+        let (patterns, bindings) = self.parse_pattern_alternatives()?;
+        let bindings = self.declare_pattern_bindings(bindings);
         let guard = if self.accept_kw(Kw::IF) { Some(self.parse_expr()?) } else { None };
         self.expect_kw(Kw::THEN, "in match arm")?;
         Ok((patterns, bindings, guard))
     }
 
+    fn parse_pattern_alternatives(&mut self) -> PResult<(Vec<AstPattern>, PatternBindings)> {
+        // (LuaursRanges keeps it on for the whole chunk)
+        let saved_pattern_numbers = self.lexer.pattern_numbers;
+        self.lexer.pattern_numbers = true;
+        self.advance(); // when or let
+        let mut patterns = Vec::new();
+        let mut bindings = Vec::new();
+        loop {
+            patterns.push(self.parse_pattern(PatternMode::Match, &mut bindings, &mut Default::default())?);
+            if !self.accept_char(b',') {
+                break;
+            }
+        }
+        self.lexer.pattern_numbers = saved_pattern_numbers;
+        Ok((patterns, bindings))
+    }
+
+    fn declare_pattern_bindings(&mut self, bindings: PatternBindings) -> Vec<Arc<AstLocal>> {
+        let export_pending = std::mem::replace(&mut self.export_pending, false);
+        let locals = bindings.into_iter().map(|(name, loc, annotation)| {
+            self.declare_local(name, loc, false, annotation)
+        }).collect();
+        self.export_pending = export_pending;
+        locals
+    }
+
     fn parse_pattern(
         &mut self,
-        bindings: &mut Vec<(AstName, Location)>,
+        mode: PatternMode,
+        bindings: &mut PatternBindings,
         seen: &mut std::collections::HashSet<AstName, NameHash>,
     ) -> PResult<AstPattern> {
         let saved = self.recursion;
         self.enter("pattern")?;
-        let result = self.parse_pattern_inner(bindings, seen);
+        let result = self.parse_pattern_inner(mode, bindings, seen);
         self.recursion = saved;
         result
     }
 
     fn parse_pattern_inner(
         &mut self,
-        bindings: &mut Vec<(AstName, Location)>,
+        mode: PatternMode,
+        bindings: &mut PatternBindings,
         seen: &mut std::collections::HashSet<AstName, NameHash>,
     ) -> PResult<AstPattern> {
+        if mode == PatternMode::Destructure && !matches!(self.cur(), LexemeType::Name | LexemeType::Char(b'{')) {
+            return self.fail(self.cur_lexeme().location, "Expected a name, wildcard or table in destructuring pattern");
+        }
         match self.cur() {
             LexemeType::Number | LexemeType::Char(b'-') => {
                 let start = self.parse_pattern_number()?;
@@ -2515,7 +2648,12 @@ impl<'src, 'names> Parser<'src, 'names> {
                 if name.0 == "_" {
                     return Ok(AstPattern::Wildcard);
                 }
-                let type_name = if self.accept_char(b':') {
+                let annotation = if mode == PatternMode::Destructure {
+                    self.parse_optional_type_annotation()?
+                } else {
+                    None
+                };
+                let type_name = if mode == PatternMode::Match && self.accept_char(b':') {
                     let token = self.cur_lexeme();
                     let ty = match token.ty {
                         LexemeType::Reserved(Kw::NIL) => Some("nil"),
@@ -2532,12 +2670,15 @@ impl<'src, 'names> Parser<'src, 'names> {
                     None
                 };
                 if !seen.insert(name) {
-                    return self.fail(loc, format!("Duplicate binding '{}' in match pattern", name.0));
+                    return self.fail(loc, format!(
+                        "Duplicate binding '{}' in {} pattern", name.0,
+                        if mode == PatternMode::Match { "match" } else { "destructuring" },
+                    ));
                 }
-                let slot = match bindings.iter().position(|&(n, _)| n == name) {
+                let slot = match bindings.iter().position(|(n, _, _)| *n == name) {
                     Some(slot) => slot,
                     None => {
-                        bindings.push((name, loc));
+                        bindings.push((name, loc, annotation));
                         bindings.len() - 1
                     }
                 };
@@ -2558,7 +2699,7 @@ impl<'src, 'names> Parser<'src, 'names> {
                         index += 1;
                         key
                     };
-                    fields.push((key, self.parse_pattern(bindings, seen)?));
+                    fields.push((key, self.parse_pattern(mode, bindings, seen)?));
                     if !self.accept_char(b',') {
                         break;
                     }

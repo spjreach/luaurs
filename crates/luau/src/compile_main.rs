@@ -446,6 +446,10 @@ fn real_main(argv: Vec<String>) -> i32 {
     luau_common::fflags::initialize();
     opts.copts.classes = luau_common::fflags::DebugLuauUserDefinedClasses.get();
     opts.copts.luaurs_match = luau_ast::parser::LUAURS_MATCH.get();
+    opts.copts.luaurs_destructure = luau_ast::parser::LUAURS_DESTRUCTURE.get();
+    opts.copts.luaurs_if_let = luau_ast::parser::LUAURS_IF_LET.get();
+    opts.copts.luaurs_try = luau_ast::parser::LUAURS_TRY.get();
+    opts.copts.luaurs_ranges = luau_ast::parser::LUAURS_RANGES.get();
     if bytecode_summary && record != RecordStats::Function {
         eprintln!("'Error: Required '--record-stats=function' for '--bytecode-summary'.");
         return 1;

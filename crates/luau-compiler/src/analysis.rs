@@ -811,6 +811,7 @@ impl<'a, 'm> ValueVisitor<'a, 'm> {
             AstExpr::Local(l) => self.use_local(l),
             AstExpr::Function(f) => self.function(f),
             AstExpr::Match(n) => self.visit_match(n, Self::expr),
+            AstExpr::Try(n) => self.expr(&n.expr),
             AstExpr::IfElse(n) => {
                 if let Some(cl) = &n.condition_local {
                     self.var(cl).init = Some(Init::Expr(&n.condition));
@@ -865,7 +866,11 @@ impl<'a, 'm> ValueVisitor<'a, 'm> {
             AstStat::Block(b) => self.block(b),
             AstStat::Local(n) => {
                 for (i, v) in n.vars.iter().enumerate() {
-                    let init = n.values.get(i).map(|e| Init::Expr(&*e));
+                    let init = if n.pattern.is_none() {
+                        n.values.get(i).map(|e| Init::Expr(&*e))
+                    } else {
+                        None
+                    };
                     self.var(v).init = init;
                 }
                 for v in &n.vars {
@@ -884,6 +889,11 @@ impl<'a, 'm> ValueVisitor<'a, 'm> {
             AstStat::If(n) => {
                 if let Some(cl) = &n.condition_local {
                     self.var(cl).init = Some(Init::Expr(&n.condition));
+                }
+                if let Some(pattern) = &n.condition_pattern {
+                    for local in &pattern.bindings {
+                        self.var(local).init = None;
+                    }
                 }
                 self.expr(&n.condition);
                 self.block(&n.thenbody);
@@ -1402,10 +1412,12 @@ pub fn build_table_constant_map(variables: &HashMap<LocalKey, Variable>, root: &
         fn visit_stat(&mut self, s: &AstStat) -> bool {
             match s {
                 AstStat::Local(n) => {
-                    for v in n.values.iter().take(n.vars.len()) {
+                    let count = if n.pattern.is_some() { 1 } else { n.vars.len() };
+                    for v in n.values.iter().take(count) {
                         self.mark_escaped(v);
                     }
                 }
+                AstStat::If(n) if n.condition_pattern.is_some() => self.mark_escaped(&n.condition),
                 AstStat::Assign(n) => {
                     for v in &n.values {
                         self.mark_escaped(v);
@@ -1696,6 +1708,10 @@ impl<'m, 'a> ConstantFolder<'m, 'a> {
                     C::Unknown
                 }
             }
+            AstExpr::Try(n) => {
+                self.analyze(&n.expr);
+                C::Unknown
+            }
             AstExpr::Match(n) => {
                 self.analyze(&n.scrutinee);
                 for arm in &n.arms {
@@ -1785,6 +1801,7 @@ impl<'z> Visitor<'z> for ConstantFolder<'_, '_> {
 
     fn visit_stat(&mut self, s: &AstStat) -> bool {
         match s {
+            AstStat::Local(n) if n.pattern.is_some() => true,
             AstStat::Local(n) => {
                 for (v, e) in n.vars.iter().zip(&n.values) {
                     self.record_local(v, e);
@@ -2077,6 +2094,11 @@ impl CostVisitor<'_> {
                 cost
             }
             AstExpr::Instantiate(i) => self.model(&i.expr),
+            AstExpr::Try(n) => {
+                let mut cost = self.model(&n.expr);
+                cost.add_assign(Cost::c(2));
+                cost
+            }
             AstExpr::Match(n) => {
                 let mut cost = self.model(&n.scrutinee);
                 for arm in &n.arms {
@@ -2198,6 +2220,10 @@ impl<'z> Visitor<'z> for CostVisitor<'_> {
                 self.loop_body(&n.body, cond, 3);
                 false
             }
+            AstStat::If(n) if n.condition_pattern.is_some() => {
+                self.result.add_assign(Cost::c(3));
+                true
+            }
             AstStat::If(n) => {
                 if let Some(cl) = &n.condition_local {
                     let arg = self.model(&n.condition);
@@ -2217,6 +2243,10 @@ impl<'z> Visitor<'z> for CostVisitor<'_> {
                 }
                 let extra = matches!(&n.elsebody, Some(e) if !matches!(&**e, AstStat::If(_)));
                 self.result.add_assign(Cost::c(1 + extra as i32));
+                true
+            }
+            AstStat::Local(n) if n.pattern.is_some() => {
+                self.result.add_assign(Cost::c(n.vars.len() as i32 + 3));
                 true
             }
             AstStat::Local(n) => {
@@ -2318,7 +2348,11 @@ pub fn always_terminates(constants: &HashMap<ExprKey, Constant>, node: &AstStat)
         AstStat::Block(b) => always_terminates_block(constants, b),
         AstStat::Return(_) | AstStat::Break(_) | AstStat::Continue(_) => true,
         AstStat::If(n) => {
-            let c = constants.get(&key(&n.condition));
+            let c = if n.condition_pattern.is_none() {
+                constants.get(&key(&n.condition))
+            } else {
+                None
+            };
             let known = c.is_some_and(|c| c.is_known());
             if known && c.unwrap().is_truthful() {
                 return always_terminates_block(constants, &n.thenbody);

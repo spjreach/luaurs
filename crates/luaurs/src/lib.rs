@@ -196,6 +196,10 @@ impl Luau {
             debug_level: self.inner.opts.debug_level,
             classes: luau_common::fflags::DebugLuauUserDefinedClasses.get(),
             luaurs_match: luau_common::fflags::LuaursMatch.get(),
+            luaurs_destructure: luau_common::fflags::LuaursDestructure.get(),
+            luaurs_if_let: luau_common::fflags::LuaursIfLet.get(),
+            luaurs_try: luau_common::fflags::LuaursTry.get(),
+            luaurs_ranges: luau_common::fflags::LuaursRanges.get(),
             ..Default::default()
         }
     }

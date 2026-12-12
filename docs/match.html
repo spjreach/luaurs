@@ -61,7 +61,7 @@
 <header class="page-header">
 <p class="eyebrow">Experimental luaurs syntax</p>
 <h1>match</h1>
-<p class="lead">Match one value against a sequence of patterns.</p></header>
+<p class="lead">Match one value against a sequence of patterns, destructure tables into locals, test a pattern with <code>if let</code>; also range loops and the <code>?</code> operator.</p></header>
 <p>This luaurs extension is off by default. Enable it with <code>--fflags=LuaursMatch=true</code> or the environment variable <code>LUAU_MATCH=1</code>.</p>
 <h2 id="expressions">Match expressions</h2>
 <pre><code class="language-luau">local size = match value
@@ -92,6 +92,35 @@ end</code></pre>
         ignore(event)
 end</code></pre>
 <p>Each arm is a block. With no matching arm and no <code>else</code>, execution continues after <code>end</code>.</p>
+<h2 id="destructuring">Destructuring local</h2>
+<p>Enable with <code>--fflags=LuaursDestructure=true</code> or <code>LUAU_DESTRUCTURE=1</code>.</p>
+<pre><code class="language-luau">local { name = n, age = a } = person
+local { first, second } = list          -- indices 1 and 2
+local { pos = { x = px, y = py }, _, tag } = entity</code></pre>
+<p><code>local</code> followed by <code>{</code> declares the names in a table pattern and fills them from the value on the right, which is evaluated once. It uses the same table patterns as <code>match</code> (fields, array indices, nesting, <code>_</code>), but nothing is tested: a missing field or index gives <code>nil</code>. The value and every nested value that is destructured must be a table, or the statement raises <code>cannot destructure &lt;type&gt;</code> with the line number. Literals, ranges and type tests are not allowed here; use <code>if let</code> for those.</p>
+<h2 id="if-let">if let</h2>
+<p>Enable with <code>--fflags=LuaursIfLet=true</code> or <code>LUAU_IFLET=1</code>.</p>
+<pre><code class="language-luau">if let { kind = "circle", r = r } = shape then
+    return math.pi * r * r
+elseif let { kind = "rect", w = w, h = h } = shape then
+    return w * h
+else
+    return 0
+end</code></pre>
+<p><code>if let pattern = value then</code> evaluates the value once and runs the branch when the pattern matches, with the same patterns and rules as a <code>match</code> arm (alternatives, ranges, type tests, table patterns that need non-nil fields). The bindings exist only inside that <code>then</code> block; otherwise <code>elseif</code> and <code>else</code> run as usual, and the two forms can be mixed in one chain. <code>let</code> stays usable as a name: <code>if let(x) then</code> is an ordinary call.</p>
+<h2 id="ranges">Range loops</h2>
+<p>Enable with <code>--fflags=LuaursRanges=true</code> or <code>LUAU_RANGES=1</code>.</p>
+<pre><code class="language-luau">for i in 1..=10 do print(i) end   -- 1 to 10
+for i in 0..#list do print(i) end   -- 0 to #list - 1</code></pre>
+<p><code>for i in a..=b do</code> is <code>for i = a, b do</code>, and <code>for i in a..b do</code> is <code>for i = a, b - 1 do</code>: the parser rewrites them, so they compile to the same <code>FORNPREP</code>/<code>FORNLOOP</code> code, run as fast, and raise the same errors. The bounds are evaluated once, before the loop; they bind tighter than <code>..</code> (<code>a + 1..n * 2</code> is <code>(a + 1)..(n * 2)</code>), and the exclusive form is meant for integer bounds. With the flag on, a number directly followed by <code>..</code> (<code>1..x</code>) reads as a number and the operator rather than a malformed number; elsewhere <code>..</code> is still concatenation.</p>
+<h2 id="try">The ? operator</h2>
+<p>Enable with <code>--fflags=LuaursTry=true</code> or <code>LUAU_TRY=1</code>.</p>
+<pre><code class="language-luau">local function load(path)
+    local file = open(path)?          -- returns nil, err if open fails
+    local text = file:read("a")?
+    return parse(text)
+end</code></pre>
+<p><code>expr?</code> evaluates <code>expr</code> to two values. When the first is <code>nil</code>, the enclosing function returns <code>nil</code> and the second value (the error) right away; otherwise the expression's value is the first value. Only <code>nil</code> counts as failure, so <code>false</code> passes through. It works on any expression (<code>t.field?</code>, <code>obj:get(k)?</code>, <code>(...)?</code>), and inside a function the compiler inlines it returns from that function only.</p>
 <h2 id="bytecode">Bytecode</h2>
 <p>The compiler emits existing comparison, jump, and table-access instructions. Type tests emit <code>FASTCALL1</code> for <code>typeof</code> or <code>type</code>, with the normal global fallback when the fast path is unavailable. Locals named <code>type</code> or <code>typeof</code> have no effect on these tests.</p>
 </article>

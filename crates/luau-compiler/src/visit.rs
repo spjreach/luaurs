@@ -95,6 +95,7 @@ pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(v: &mut V, e: &'a AstExpr) {
             walk_expr(v, &n.false_expr);
         }
         AstExpr::Match(n) => walk_match(v, n, walk_expr),
+        AstExpr::Try(n) => walk_expr(v, &n.expr),
         AstExpr::InterpString(n) => {
             for x in &n.expressions {
                 walk_expr(v, x);

@@ -90,6 +90,10 @@ unsafe fn lua_loadstring(L: *mut lua_State) -> i32 {
     let opts = CompileOptions {
         classes: luau_ast::parser::USER_DEFINED_CLASSES.get(),
         luaurs_match: luau_ast::parser::LUAURS_MATCH.get(),
+        luaurs_destructure: luau_ast::parser::LUAURS_DESTRUCTURE.get(),
+        luaurs_if_let: luau_ast::parser::LUAURS_IF_LET.get(),
+        luaurs_try: luau_ast::parser::LUAURS_TRY.get(),
+        luaurs_ranges: luau_ast::parser::LUAURS_RANGES.get(),
         ..Default::default()
     };
     let bytecode = luau_compiler::compile_source(&s, opts);
@@ -1408,7 +1412,7 @@ fn plan(name: &str) -> Vec<(Test, Option<unsafe fn()>)> {
         }
         "iter.luau" => vec![(t(Some(setup_iter)), None)],
         "userdata.luau" => vec![(t(Some(setup_int64)), None)],
-        "native_integer_spills.luau" | "luaurs_match.luau" => at_levels(None),
+        "native_integer_spills.luau" | "luaurs_match.luau" | "luaurs_destructure.luau" | "luaurs_iflet.luau" | "luaurs_ranges.luau" | "luaurs_try.luau" => at_levels(None),
         "native_userdata.luau" => at_levels(Some(setup_vec_userdata)),
         "promotion.luau" | "udata_direct.luau" => vec![(t(Some(setup_vec_userdata)), None)],
         "jit_inliner.luau" => {
@@ -1493,6 +1497,10 @@ unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Resu
     let mut opts = test.opts.clone();
     opts.classes = luau_ast::parser::USER_DEFINED_CLASSES.get();
     opts.luaurs_match = name == "luaurs_match.luau" || luau_ast::parser::LUAURS_MATCH.get();
+    opts.luaurs_destructure = name == "luaurs_destructure.luau" || luau_ast::parser::LUAURS_DESTRUCTURE.get();
+    opts.luaurs_if_let = name == "luaurs_iflet.luau" || luau_ast::parser::LUAURS_IF_LET.get();
+    opts.luaurs_try = name == "luaurs_try.luau" || luau_ast::parser::LUAURS_TRY.get();
+    opts.luaurs_ranges = name == "luaurs_ranges.luau" || luau_ast::parser::LUAURS_RANGES.get();
     let bytecode = luau_compiler::compile_source(source, opts);
     let result = luau_load(L, chunkname.as_bytes(), &bytecode, 0);
     if result == 0 {
