@@ -314,6 +314,23 @@ window.luaursSearch = {
     ["table.isfrozen", "table.isfrozen(t): boolean", "table-isfrozen"],
     ["table.clone", "table.clone(t): table", "table-clone"],
   ],
+  "fs.html": [
+    ["fs.readFile", "fs.readFile(path: string): string", "fs-readfile"],
+    ["fs.readFileBuffer", "fs.readFileBuffer(path: string): buffer", "fs-readfilebuffer"],
+    ["fs.writeFile", "fs.writeFile(path: string, contents: string | buffer)", "fs-writefile"],
+    ["fs.appendFile", "fs.appendFile(path: string, contents: string | buffer)", "fs-appendfile"],
+    ["fs.readDir", "fs.readDir(path: string): {string}", "fs-readdir"],
+    ["fs.writeDir", "fs.writeDir(path: string)", "fs-writedir"],
+    ["fs.removeFile", "fs.removeFile(path: string)", "fs-removefile"],
+    ["fs.removeDir", "fs.removeDir(path: string)", "fs-removedir"],
+    ["fs.isFile", "fs.isFile(path: string): boolean", "fs-isfile"],
+    ["fs.isDir", "fs.isDir(path: string): boolean", "fs-isdir"],
+    ["fs.exists", "fs.exists(path: string): boolean", "fs-exists"],
+    ["fs.metadata", "fs.metadata(path: string): Metadata", "fs-metadata"],
+    ["fs.move", "fs.move(from: string, to: string, overwrite: boolean?)", "fs-move"],
+    ["fs.copy", "fs.copy(from: string, to: string, overwrite: boolean?)", "fs-copy"],
+    ["fs.cwd", "fs.cwd(): string", "fs-cwd"]
+  ],
   "task.html": [
     ["task.spawn", "task.spawn(fnOrThread, ...): thread", "task-spawn"],
     ["task.defer", "task.defer(fnOrThread, ...): thread", "task-defer"],

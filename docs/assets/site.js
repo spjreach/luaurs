@@ -64,14 +64,15 @@
     theme = value === 'dark' || value === 'light' ? value : null;
     if (theme) root.dataset.theme = theme;
     else delete root.dataset.theme;
-    const dark = theme ? theme === 'dark' : systemTheme.matches;
+    // (dark unless the reader picked light)
+    const dark = theme ? theme === 'dark' : true;
     themeButton.innerHTML = icon(dark ? 'sun' : 'moon');
     themeButton.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
   }
   setTheme(theme);
   systemTheme.addEventListener('change', () => setTheme(theme));
   themeButton.addEventListener('click', () => {
-    setTheme((theme || (systemTheme.matches ? 'dark' : 'light')) === 'dark' ? 'light' : 'dark');
+    setTheme((theme || 'dark') === 'dark' ? 'light' : 'dark');
     try { localStorage.setItem('luaurs-theme', theme); } catch {}
   });
 
