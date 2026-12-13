@@ -126,7 +126,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 | codegen | ~90 ms | 64 ms (exit stubs 25 ms) |
 
 - [x] [Claude] (2026-12-13) Optimizer schedule, measured and dropped: every trace in `many.lua` ran the pass cycle 3 times. (1) `redundant` and `forwarding` feed each other (a resolved load exposes repeated field lookups): settling them in an inner loop saves a round but changed 55 of 8677 traces (an in-process check running both schedules on each trace over all 154 benchmark programs), so not kept unproven. (2) A DCE that removed no Phi need not restart the quiet count: identical on all 8677 traces, but optimize 79.3 vs 80.4 ms (5 pairs), noise: dropped. The repeated rounds are not where the time is.
-- [ ] [open] (round 4) **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
+- [ ] [sol] (round 7, `prompt-for-sol-7.md`) **Optimizer time: needs a structural change.** The cheap, provably safe wins are used up. Every pass still walks every snapshot entry (n-body: ~199 snapshots × 30 entries).
   - Option A: store snapshots as deltas against the previous snapshot, so a rewrite only touches the changed entries.
   - Option B: fold and CSE while recording (LuaJIT's FOLD/CSE as the IR is emitted), which needs fewer later passes.
   - Either is a multi-day change. Require identical IR on n-body and fannkuch, plus the full suite.
