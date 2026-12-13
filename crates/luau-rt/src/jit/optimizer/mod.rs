@@ -84,6 +84,8 @@ fn check(t: &Trace, after: &str) -> Result<(), String> {
 }
 
 pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
+    // The validator reads the actual entries after every pass.
+    let deferred = !(cfg!(debug_assertions) || fflags::TRACE_VALIDATE.get());
     pass_time("(start)");
     // The passes in a fixed cycle until a whole cycle changes nothing (at
     // most 5 cycles). A pass that changed nothing on this trace changes
@@ -91,15 +93,17 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
     // once on the current trace without a change - mid-cycle, not after one
     // more full cycle (the run sequence is a prefix of the full-cycle
     // version's, and what it skips would change nothing).
-    const PASSES: [(fn(&mut Trace) -> bool, &str); 8] = [
-        (constant_folding::run, "constant_folding"),
-        (copy_propagation::run, "copy_propagation"),
-        (strength::run, "strength"),
-        (cse::run, "cse"),
-        (redundant::run, "redundant"),
-        (forwarding::run, "forwarding"),
-        (dce::run, "dce"),
-        (licm::run, "licm"),
+    let mut refs = util::SnapshotRefs::new(t, deferred);
+    type Pass = fn(&mut Trace, &mut util::SnapshotRefs) -> bool;
+    const PASSES: [(Pass, &str); 8] = [
+        (|t, _| constant_folding::run(t), "constant_folding"),
+        (copy_propagation::run_with_refs, "copy_propagation"),
+        (|t, _| strength::run(t), "strength"),
+        (cse::run_with_refs, "cse"),
+        (redundant::run_with_refs, "redundant"),
+        (forwarding::run_with_refs, "forwarding"),
+        (dce::run_with_refs, "dce"),
+        (licm::run_with_refs, "licm"),
     ];
     let mut quiet = 0;
     for k in 0..5 * PASSES.len() {
@@ -107,7 +111,7 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
         if k % PASSES.len() == 0 && fflags::TRACE_ROUNDS.get() {
             eprintln!("[ROUND] {}", k / PASSES.len());
         }
-        if pass(t) {
+        if pass(t, &mut refs) {
             quiet = 0;
         } else {
             quiet += 1;
@@ -118,14 +122,18 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
         }
     }
     check(t, "fixpoint")?;
-    if narrow::run(t) | narrow::int_induction(t) | narrow::int_mod_phi(t) {
+    if narrow::run_with_refs(t, &mut refs)
+        | narrow::int_induction_with_refs(t, &mut refs)
+        | narrow::int_mod_phi_with_refs(t, &mut refs)
+    {
         check(t, "narrow+narrow+narrow")?;
         // (the conversions may now be loop-invariant or common: the same
         // cycle-until-quiet as above, at most 3 cycles)
-        const CLEANUP: [fn(&mut Trace) -> bool; 4] = [cse::run, redundant::run, dce::run, licm::run];
+        const CLEANUP: [Pass; 4] =
+            [cse::run_with_refs, redundant::run_with_refs, dce::run_with_refs, licm::run_with_refs];
         let mut quiet = 0;
         for k in 0..3 * CLEANUP.len() {
-            if CLEANUP[k % CLEANUP.len()](t) {
+            if CLEANUP[k % CLEANUP.len()](t, &mut refs) {
                 quiet = 0;
             } else {
                 quiet += 1;
@@ -136,7 +144,8 @@ pub fn optimize_checked(t: &mut Trace) -> Result<(), String> {
         }
         check(t, "cse+redundant+dce+licm")?;
     }
-    hoist_consts::run(t);
+    hoist_consts::run_with_refs(t, &mut refs);
+    refs.finish(t);
     check(t, "hoist_consts")?;
     sink::run(t);
     check(t, "sink")?;

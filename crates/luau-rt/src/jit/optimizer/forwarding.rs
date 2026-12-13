@@ -17,7 +17,7 @@
 
 use super::super::ir::instruction::{Op, Ref};
 use super::super::trace::Trace;
-use super::util::{const_i32, identity, phi_back_refs, resolve, rewrite};
+use super::util::{const_i32, identity, phi_back_refs, resolve};
 
 /// What a pointer points at, as far as aliasing goes.
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +50,10 @@ fn may_alias(a: Mem, b: Mem) -> bool {
 }
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut super::util::SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut super::util::SnapshotRefs) -> bool {
     // (only loads are replaced: nothing to do without one)
     if !t.insts.iter().any(|x| matches!(x.op, Op::XLoad { .. })) {
         return false;
@@ -94,7 +98,7 @@ pub fn run(t: &mut Trace) -> bool {
     }
 
     if changed {
-        rewrite(t, &map);
+        refs.rewrite(t, &map);
     }
     changed
 }

@@ -17,10 +17,15 @@ use luau_common::fflags;
 use super::super::ir::instruction::{Cmp, Inst, Op, Ref, SnapId};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
-use super::hoist_consts::move_before_loop;
+use super::hoist_consts::{move_before_loop_with_refs, reorder_with_refs};
+use super::util::SnapshotRefs;
 use luau_common::fasthash::HashSet;
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut SnapshotRefs) -> bool {
     let Some(loop_ref) = t.loop_ref else { return false };
     let l = loop_ref.index();
     let n = t.insts.len();
@@ -104,7 +109,7 @@ pub fn run(t: &mut Trace) -> bool {
         t.insts.push(Inst { op: Op::NumToI32 { a: Ref(s as u32), snap: SnapId(0) }, ty: IrType::I32 });
     }
     if !added.is_empty() {
-        move_before_loop(t, &added);
+        move_before_loop_with_refs(t, &added, refs);
     }
     true
 }
@@ -155,6 +160,10 @@ const STEP_BOUND: i32 = 65536;
 /// then computed on the twin with integer instructions, provably the same
 /// values.
 pub fn int_induction(t: &mut Trace) -> bool {
+    int_induction_with_refs(t, &mut SnapshotRefs::default())
+}
+
+pub(super) fn int_induction_with_refs(t: &mut Trace, refs: &mut SnapshotRefs) -> bool {
     if t.no_int >= 2 {
         return false;
     }
@@ -312,7 +321,7 @@ pub fn int_induction(t: &mut Trace) -> bool {
             map[back.index()] = Ref(fb as u32);
         }
         changed = true;
-        super::util::rewrite(t, &map);
+        refs.rewrite(t, &map);
         // order: pre-loop, new pre-loop, Loop, PHIs, the twin, its uses,
         // body, its back value
         let total = t.insts.len();
@@ -334,7 +343,7 @@ pub fn int_induction(t: &mut Trace) -> bool {
             }
         }
         order.extend(body_new.iter().copied());
-        super::hoist_consts::reorder(t, &order);
+        reorder_with_refs(t, &order, refs);
         // (one counter per pass: indices moved)
         return changed;
     }
@@ -354,6 +363,10 @@ const EXACT: f64 = 4503599627370496.0; // 2^52
 /// be an integer (not -0) below c in magnitude before the loop; the float
 /// values (for exits, other users) are the integers converted.
 pub fn int_mod_phi(t: &mut Trace) -> bool {
+    int_mod_phi_with_refs(t, &mut SnapshotRefs::default())
+}
+
+pub(super) fn int_mod_phi_with_refs(t: &mut Trace, refs: &mut SnapshotRefs) -> bool {
     if t.no_int >= 1 || fflags::TRACE_NOMODPHI.get() {
         return false;
     }
@@ -372,7 +385,7 @@ pub fn int_mod_phi(t: &mut Trace) -> bool {
         }
         if let Some((nodes, m, guards)) = accumulator(t, p, pre, back, l) {
             let pre_guards = guards(t);
-            convert_mod_phi(t, p, pre, back, back, None, m, pre_guards, &nodes);
+            convert_mod_phi(t, refs, p, pre, back, back, None, m, pre_guards, &nodes);
             return true;
         }
         let Op::Mod(e, k) = t.insts[back.index()].op else { continue };
@@ -385,7 +398,7 @@ pub fn int_mod_phi(t: &mut Trace) -> bool {
         if b >= EXACT {
             continue;
         }
-        convert_mod_phi(t, p, pre, back, e, Some(c as i64), 0, Vec::new(), &nodes);
+        convert_mod_phi(t, refs, p, pre, back, e, Some(c as i64), 0, Vec::new(), &nodes);
         return true;
     }
     false
@@ -616,7 +629,7 @@ fn scale_of(t: &Trace, v: Ref, p: usize, pm: u32, memo: &mut luau_common::fastha
 /// checks (see `accumulator`).
 #[allow(clippy::too_many_arguments)]
 /// `m`: the scale the PHI is carried at (see `scale_of`).
-fn convert_mod_phi(t: &mut Trace, p: usize, pre: Ref, back: Ref, e: Ref, c: Option<i64>, m: u32, pre_guards: Vec<usize>, nodes: &[usize]) {
+fn convert_mod_phi(t: &mut Trace, refs: &mut SnapshotRefs, p: usize, pre: Ref, back: Ref, e: Ref, c: Option<i64>, m: u32, pre_guards: Vec<usize>, nodes: &[usize]) {
     use luau_common::fasthash::HashMap;
     let l = t.loop_ref.unwrap().index();
     // (the instructions before this conversion: the guards were just added)
@@ -735,7 +748,7 @@ fn convert_mod_phi(t: &mut Trace, p: usize, pre: Ref, back: Ref, e: Ref, c: Opti
     for &(v, _) in &convs {
         t.insts[v].op = Op::Nop;
     }
-    super::util::rewrite(t, &map);
+    refs.rewrite(t, &map);
     // order: pre-loop, new pre-loop, Loop, PHIs, the new PHI and its
     // conversion, body with each new instruction after its float one
     let last_phi = (l + 1..n).take_while(|&j| matches!(t.insts[j].op, Op::Phi { .. } | Op::Nop)).last().unwrap_or(l);
@@ -760,7 +773,7 @@ fn convert_mod_phi(t: &mut Trace, p: usize, pre: Ref, back: Ref, e: Ref, c: Opti
     order.truncate(at);
     order.extend(phis);
     order.extend(rest);
-    super::hoist_consts::reorder(t, &order);
+    reorder_with_refs(t, &order, refs);
 }
 
 /// Bound on the magnitude of `v` as an integer expression of counter

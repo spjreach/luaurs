@@ -20,7 +20,7 @@
 use super::super::ir::instruction::{Op, Ref};
 use super::super::ir::types::IrType;
 use super::super::trace::Trace;
-use super::util::{identity, phi_back_refs, resolve, rewrite};
+use super::util::{identity, phi_back_refs, resolve};
 use luau_common::bytecode::BuiltinFunction as B;
 use luau_common::fasthash::HashMap;
 
@@ -41,6 +41,10 @@ enum Kind {
 }
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut super::util::SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut super::util::SnapshotRefs) -> bool {
     if luau_common::fflags::TRACE_NOREDUNDANT.get() {
         return false;
     }
@@ -179,7 +183,7 @@ pub fn run(t: &mut Trace) -> bool {
         }
     }
     if changed {
-        rewrite(t, &map);
+        refs.rewrite(t, &map);
     }
     changed
 }

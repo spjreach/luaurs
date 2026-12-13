@@ -7,7 +7,7 @@
 
 use super::super::ir::instruction::{Inst, Op, Ref};
 use super::super::trace::Trace;
-use super::util::{identity, loop_index, map_op, phi_back_refs, rewrite};
+use super::util::{identity, loop_index, map_op, phi_back_refs};
 use luau_common::fasthash::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -42,6 +42,10 @@ impl Hash for Key {
 }
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut super::util::SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut super::util::SnapshotRefs) -> bool {
     let loop_at = loop_index(t);
     let backs = phi_back_refs(t);
     let mut map = identity(t);
@@ -77,7 +81,7 @@ pub fn run(t: &mut Trace) -> bool {
     }
 
     if changed {
-        rewrite(t, &map);
+        refs.rewrite(t, &map);
     }
     changed
 }

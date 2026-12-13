@@ -5,6 +5,7 @@
 
 use super::super::ir::instruction::{Cmp, Inst, Op, Ref};
 use super::super::ir::types::IrType;
+use super::super::snapshots::Snapshot;
 use super::super::trace::Trace;
 
 /// Follow a chain of replacements to the current definition.
@@ -146,37 +147,110 @@ pub fn map_op(op: &Op, map: &[Ref]) -> Op {
 
 /// Rewrite every operand and every snapshot value through `map`.
 pub fn rewrite(t: &mut Trace, map: &[Ref]) {
-    for inst in &mut t.insts {
-        inst.op = map_op(&inst.op, map);
-    }
-    for snap in &mut t.snapshots {
-        for entry in &mut snap.entries {
-            entry.value = resolve(map, entry.value);
-        }
-    }
+    SnapshotRefs::default().rewrite(t, map);
 }
 
-/// A cheap use map.  Snapshot entries count as uses even if no current guard
-/// names the snapshot: the backend can still emit an exit that needs them,
-/// and keeping a few extra values is safer than removing a live one.
+/// A cheap use map. Snapshots count as uses even when all their guards were removed.
 pub fn used_refs(t: &Trace) -> Vec<bool> {
-    let mut used = vec![false; t.insts.len()];
-    let mut mark = |r: Ref| {
-        if r.index() < used.len() {
-            used[r.index()] = true;
+    SnapshotRefs::default().used_refs(t)
+}
+
+/// A map from the refs in the original snapshot entries to their current
+/// definitions. Passes can clone snapshots and renumber instructions while
+/// the entries retain their original keys. `finish` writes back the current
+/// refs before passes that inspect or edit individual entries.
+#[derive(Default)]
+pub(super) struct SnapshotRefs {
+    current: Vec<Ref>,
+    changed: bool,
+}
+
+impl SnapshotRefs {
+    const UNUSED: Ref = Ref(u32::MAX);
+
+    pub(super) fn new(t: &Trace, deferred: bool) -> Self {
+        // A dense map costs one slot per instruction. Avoid building it
+        // when walking the entries directly would visit fewer elements.
+        if !deferred || t.snapshots.iter().map(|s| s.entries.len()).sum::<usize>() <= t.insts.len() {
+            return Self::default();
         }
-    };
-    for inst in &t.insts {
-        for operand in inst.operands() {
-            mark(operand);
+        let mut current = vec![Self::UNUSED; t.insts.len()];
+        for entry in t.snapshots.iter().flat_map(|s| &s.entries) {
+            current[entry.value.index()] = entry.value;
+        }
+        Self { current, changed: false }
+    }
+
+    pub(super) fn rewrite(&mut self, t: &mut Trace, map: &[Ref]) {
+        for inst in &mut t.insts {
+            inst.op = map_op(&inst.op, map);
+        }
+        self.remap(t, |value| resolve(map, value));
+    }
+
+    pub(super) fn remap(&mut self, t: &mut Trace, map: impl Fn(Ref) -> Ref) {
+        if self.current.is_empty() {
+            for entry in t.snapshots.iter_mut().flat_map(|s| &mut s.entries) {
+                entry.value = map(entry.value);
+            }
+        } else {
+            for value in &mut self.current {
+                if *value != Self::UNUSED {
+                    *value = map(*value);
+                }
+            }
+            self.changed = true;
         }
     }
-    for snap in &t.snapshots {
-        for entry in &snap.entries {
-            mark(entry.value);
+
+    pub(super) fn ref_limit(&self, snapshot: &Snapshot) -> Ref {
+        let max_value = if self.current.is_empty() {
+            snapshot.entries.iter().map(|entry| entry.value).max()
+        } else {
+            snapshot.entries.iter().map(|entry| self.current[entry.value.index()]).max()
+        };
+        Ref(max_value.map_or(0, |value| value.0 + 1))
+    }
+
+    /// Visits all refs used by snapshots. Multiple entries can share a visit.
+    pub(super) fn for_each(&self, t: &Trace, mut visit: impl FnMut(Ref)) {
+        if self.current.is_empty() {
+            for entry in t.snapshots.iter().flat_map(|s| &s.entries) {
+                visit(entry.value);
+            }
+        } else {
+            for &value in &self.current {
+                if value != Self::UNUSED {
+                    visit(value);
+                }
+            }
         }
     }
-    used
+
+    pub(super) fn finish(self, t: &mut Trace) {
+        if self.changed {
+            for entry in t.snapshots.iter_mut().flat_map(|s| &mut s.entries) {
+                entry.value = self.current[entry.value.index()];
+            }
+        }
+    }
+
+    /// Snapshots count as uses even when all their guards were removed.
+    pub(super) fn used_refs(&self, t: &Trace) -> Vec<bool> {
+        let mut used = vec![false; t.insts.len()];
+        let mut mark = |r: Ref| {
+            if r.index() < used.len() {
+                used[r.index()] = true;
+            }
+        };
+        for inst in &t.insts {
+            for operand in inst.operands() {
+                mark(operand);
+            }
+        }
+        self.for_each(t, mark);
+        used
+    }
 }
 
 /// Refs used as the `back` operand of a `Phi`.  They must stay in the loop

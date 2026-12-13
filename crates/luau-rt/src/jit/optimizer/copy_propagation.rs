@@ -6,7 +6,7 @@
 
 use super::super::ir::instruction::{Op, Ref};
 use super::super::trace::Trace;
-use super::util::{const_i32, const_num, identity, phi_back_refs, resolve, rewrite};
+use super::util::{const_i32, const_num, identity, phi_back_refs, resolve};
 
 fn target(t: &Trace, i: usize, map: &[Ref]) -> Option<Ref> {
     let inst = &t.insts[i];
@@ -41,6 +41,10 @@ fn target(t: &Trace, i: usize, map: &[Ref]) -> Option<Ref> {
 }
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut super::util::SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut super::util::SnapshotRefs) -> bool {
     let backs = phi_back_refs(t);
     let mut map = identity(t);
     let mut changed = false;
@@ -55,7 +59,7 @@ pub fn run(t: &mut Trace) -> bool {
         }
     }
     if changed {
-        rewrite(t, &map);
+        refs.rewrite(t, &map);
     }
     changed
 }

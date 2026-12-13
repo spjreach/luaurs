@@ -11,8 +11,13 @@
 use super::super::ir::instruction::{Op, Ref};
 use super::super::recorder::remap_operands;
 use super::super::trace::Trace;
+use super::util::SnapshotRefs;
 
 pub fn run(t: &mut Trace) {
+    run_with_refs(t, &mut SnapshotRefs::default());
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut SnapshotRefs) {
     let Some(loop_ref) = t.loop_ref else { return };
     let l = loop_ref.index();
     let n = t.insts.len();
@@ -21,7 +26,7 @@ pub fn run(t: &mut Trace) {
     let backs = super::util::phi_back_refs(t);
     let moved: Vec<usize> = (l + 1..n).filter(|&i| t.insts[i].is_const() && !backs.contains(&Ref(i as u32))).collect();
     if !moved.is_empty() {
-        move_before_loop(t, &moved);
+        move_before_loop_with_refs(t, &moved, refs);
     }
 }
 
@@ -29,6 +34,10 @@ pub fn run(t: &mut Trace) {
 /// defined before it) to just before it, in that order: renumbers the
 /// trace and remaps every reference.
 pub fn move_before_loop(t: &mut Trace, moved: &[usize]) {
+    move_before_loop_with_refs(t, moved, &mut SnapshotRefs::default());
+}
+
+pub(super) fn move_before_loop_with_refs(t: &mut Trace, moved: &[usize], refs: &mut SnapshotRefs) {
     let Some(loop_ref) = t.loop_ref else { return };
     let l = loop_ref.index();
     let n = t.insts.len();
@@ -38,13 +47,17 @@ pub fn move_before_loop(t: &mut Trace, moved: &[usize]) {
     order.extend(moved.iter().copied());
     order.push(l);
     order.extend((l + 1..n).filter(|i| !set.contains(i)));
-    reorder(t, &order);
+    reorder_with_refs(t, &order, refs);
 }
 
 /// Renumbers the trace: instruction `order[k]` becomes number k (every
 /// reference remapped; `order` is a permutation keeping definitions
 /// before uses, Phi back values excepted). Returns old -> new.
 pub fn reorder(t: &mut Trace, order: &[usize]) -> Vec<u32> {
+    reorder_with_refs(t, order, &mut SnapshotRefs::default())
+}
+
+pub(super) fn reorder_with_refs(t: &mut Trace, order: &[usize], refs: &mut SnapshotRefs) -> Vec<u32> {
     let n = t.insts.len();
     let loop_ref = t.loop_ref;
     let mut new_of = vec![0u32; n];
@@ -61,10 +74,8 @@ pub fn reorder(t: &mut Trace, order: &[usize]) -> Vec<u32> {
             inst
         })
         .collect();
+    refs.remap(t, rm);
     for sn in &mut t.snapshots {
-        for e in &mut sn.entries {
-            e.value = rm(e.value);
-        }
         sn.ref_limit = Ref(u32::MAX);
     }
     t.loop_ref = loop_ref.map(rm);
@@ -98,7 +109,7 @@ pub fn reorder(t: &mut Trace, order: &[usize]) -> Vec<u32> {
     }
     for sn in &mut t.snapshots {
         if sn.ref_limit.0 == u32::MAX {
-            sn.ref_limit = Ref(sn.entries.iter().map(|e| e.value.0 + 1).max().unwrap_or(0));
+            sn.ref_limit = refs.ref_limit(sn);
         }
     }
     let _ = Op::Nop;

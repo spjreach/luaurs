@@ -9,6 +9,10 @@ use super::super::ir::instruction::Op;
 use super::super::trace::Trace;
 
 pub fn run(t: &mut Trace) -> bool {
+    run_with_refs(t, &mut super::util::SnapshotRefs::default())
+}
+
+pub(super) fn run_with_refs(t: &mut Trace, refs: &mut super::util::SnapshotRefs) -> bool {
     // use counts (snapshot entries count) and a worklist: removing an
     // instruction may leave its operands unused. The same fixpoint as
     // re-walking the whole trace until nothing changes, in one walk.
@@ -21,13 +25,12 @@ pub fn run(t: &mut Trace) -> bool {
             }
         }
     }
-    for snap in &t.snapshots {
-        for e in &snap.entries {
-            if e.value.index() < n {
-                uses[e.value.index()] += 1;
-            }
+    refs.for_each(t, |r| {
+        if r.index() < n {
+            // A snapshot use is never decremented by the worklist.
+            uses[r.index()] += 1;
         }
-    }
+    });
     let removable = |t: &Trace, i: usize| {
         let op = &t.insts[i].op;
         !matches!(op, Op::Nop) && (t.insts[i].is_pure() || matches!(op, Op::Phi { .. }))
