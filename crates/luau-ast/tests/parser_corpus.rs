@@ -42,12 +42,13 @@ fn parses_luau_conformance_corpus() {
         let mut names = AstNameTable::new();
         luau_ast::parser::USER_DEFINED_CLASSES
             .store(CLASS_SCRIPTS.contains(&name.as_str()), std::sync::atomic::Ordering::Relaxed);
+        luau_common::fflags::LuaursEnum.store(name == "luaurs_enum.luau", std::sync::atomic::Ordering::Relaxed);
         let result = parse_with_patterns(
             &source,
             &mut names,
-            name == "luaurs_match.luau",
+            name == "luaurs_match.luau" || name == "luaurs_enum.luau",
             name == "luaurs_destructure.luau",
-            name == "luaurs_iflet.luau",
+            name == "luaurs_iflet.luau" || name == "luaurs_enum.luau",
             name == "luaurs_ranges.luau",
             name == "luaurs_try.luau",
             name == "luaurs_async.luau",

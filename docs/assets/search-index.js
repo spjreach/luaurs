@@ -92,6 +92,8 @@ window.luaursSearch = {
     ["match", "match value when pattern then result end", "expressions"],
     ["when", "when pattern if guard then", "patterns"],
     ["match statement", "match value when pattern then block end", "statements"],
+    ["enum", "enum Name { Variant(a, b), Unit }", "enums"],
+    ["table.enum", "table.enum(name, variant, n, fields...): table", "enums"],
   ],
   "class.html": [
     ["class.isinstance", "class.isinstance(value, classValue): boolean", "class-isinstance"],

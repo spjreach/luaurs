@@ -122,6 +122,24 @@ for i in 0..#list do print(i) end   -- 0 to #list - 1</code></pre>
     return parse(text)
 end</code></pre>
 <p><code>expr?</code> evaluates <code>expr</code> to two values. When the first is <code>nil</code>, the enclosing function returns <code>nil</code> and the second value (the error) right away; otherwise the expression's value is the first value. Only <code>nil</code> counts as failure, so <code>false</code> passes through. It works on any expression (<code>t.field?</code>, <code>obj:get(k)?</code>, <code>(...)?</code>), and inside a function the compiler inlines it returns from that function only.</p>
+<h2 id="enums">Enums</h2>
+<p>Enable with <code>--fflags=LuaursEnum=true</code> or <code>LUAU_ENUM=1</code> (patterns also need <code>LuaursMatch</code>, and <code>if let</code> needs <code>LuaursIfLet</code>).</p>
+<pre><code class="language-luau">enum Shape { Circle(r), Rect(w, h), Empty }
+
+local function area(s)
+    return match s
+        when Shape.Circle(r) then math.pi * r * r
+        when Shape.Rect(w, h) then w * h
+        when Shape.Empty then 0
+    end
+end
+
+print(area(Shape.Rect(2, 3)))   --&gt; 6
+local c = Shape.Circle(1)
+print(c.tag, c.r, c[1])        --&gt; Shape.Circle  1  1</code></pre>
+<p><code>enum Name { ... }</code> declares a local <code>Name</code>: a frozen table with one entry per variant. A variant with fields is a constructor that takes exactly that many values (another count is an error, <code>Shape.Rect expects 2 values, got 3</code>) and returns a frozen table holding them by position and by field name, plus <code>tag = "Name.Variant"</code>. A variant without fields is that frozen value itself. <code>tag</code> can't be a field name.</p>
+<p>In <code>match</code> and <code>if let</code>, <code>Name.Variant(p1, p2)</code> matches a table whose <code>tag</code> is <code>"Name.Variant"</code>, then its payload by position with any patterns (bindings, literals, nested variants, <code>_</code>); <code>Name.Variant</code> alone checks the tag only. The check is on the tag string, so two enums declared with the same name match each other's values.</p>
+<p>The declaration compiles to one call, <code>table.enum("Shape", "Circle", 1, "r", "Rect", 2, "w", "h", "Empty", 0)</code>, a native function that exists only with the flag on; <code>enum</code> is a contextual keyword, still usable as a name.</p>
 <h2 id="bytecode">Bytecode</h2>
 <p>The compiler emits existing comparison, jump, and table-access instructions. Type tests emit <code>FASTCALL1</code> for <code>typeof</code> or <code>type</code>, with the normal global fallback when the fast path is unavailable. Locals named <code>type</code> or <code>typeof</code> have no effect on these tests.</p>
 </article>

@@ -266,6 +266,8 @@ registry! {
         Feature, "LUAU_ASYNC", "Enable experimental async functions and await (built on the task library)";
     LuaursTry: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
         Feature, "LUAU_TRY", "Enable the experimental ? operator: return nil, err early";
+    LuaursEnum: BoolFlag / Bool = BoolFlag::new(false, EnvBool::One),
+        Feature, "LUAU_ENUM", "Enable experimental enum declarations with payloads (table.enum), matched by match";
     FixMathNoisePrecision: BoolFlag / Bool = BoolFlag::new(false, EnvBool::Present),
         Feature, "", "Reduce the inputs to math.noise to its periodic domain";
     HOTLOOP: IntFlag / Int = IntFlag::new(DEFAULT_HOTLOOP as u64, 0, u32::MAX as u64),

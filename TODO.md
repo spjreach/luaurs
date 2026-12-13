@@ -211,7 +211,7 @@ luaurs-only syntax, each behind its own feature flag in the registry (off by def
 - [x] [Claude] **Ranges in numeric `for`** (`LuaursRanges`, 2026-12-12): the parser rewrites `for i in a..=b do` / `a..b` into `for i = a, b` / `a, b - 1`, so the same `FORNPREP`/`FORNLOOP` code. `tests/conformance/luaurs_ranges.luau`.
 - [x] [Claude] **`?` early return** (`LuaursTry`, 2026-12-12): `expr?` returns `nil, err` from the current function when the first value is nil (from an inlined function: from that function only). Any expression. `tests/conformance/luaurs_try.luau`.
 - All four: documented in `docs/match.html`; tested at -O0/-O1/-O2, interpreter, method JIT and tracing (hot-loop 1); bytecode with the flags off identical to C++ (`bccheck.sh`, 9 settings).
-- [ ] Later, if the ones above are used: `enum` declarations with payloads (`enum Shape { Circle(r), Rect(w, h) }`) matched by `match`, built on the class runtime.
+- [x] [Claude] **`enum` declarations with payloads** (`LuaursEnum`, 2026-12-13): `enum Shape { Circle(r), Rect(w, h), Empty }` declares a local frozen table; a variant with fields is a constructor checking its argument count, giving a frozen `{ r, r = r, tag = "Shape.Circle" }`; one without is that value. `match` / `if let` patterns `Shape.Circle(p)` check the tag and match the payload by position. Compiles to one call of the native `table.enum` (registered only with the flag), not the class runtime: simpler, and patterns need no runtime type. `docs/match.html#enums`, `tests/conformance/luaurs_enum.luau`.
 
 ## Rules for any change
 

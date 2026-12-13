@@ -174,6 +174,7 @@ pub fn parse_with_patterns(
     parser.lexer.pattern_numbers |= luaurs_ranges;
     parser.luaurs_try = luaurs_try;
     parser.luaurs_async = luaurs_async;
+    parser.luaurs_enum = luau_common::fflags::LuaursEnum.get();
     let result = parser.parse_chunk();
     let end_line = parser.lexer.current().location.end.line as usize;
     let fenv_use = (!parser.fenv_hidden).then_some((parser.fenv_get, parser.fenv_set));
@@ -240,6 +241,8 @@ pub struct Parser<'src, 'names> {
     luaurs_ranges: bool,
     luaurs_try: bool,
     luaurs_async: bool,
+    /// `enum Name { Variant(a, b), Unit }` (`LuaursEnum`, read from the flag)
+    luaurs_enum: bool,
     function_depth: usize,
     loop_depth: usize,
     /// Lexical scopes, innermost last, used for `shadow` links.
@@ -331,6 +334,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             luaurs_ranges: false,
             luaurs_try: false,
             luaurs_async: false,
+            luaurs_enum: false,
             function_depth: 0,
             loop_depth: 0,
             scopes: vec![Vec::new()],
@@ -737,6 +741,7 @@ impl<'src, 'names> Parser<'src, 'names> {
             // contextual keywords are names unless the statement turns out
             // to be neither a call nor an assignment (C++ `parseStat`)
             LexemeType::Name => match self.cur_name() {
+                Some("enum") if self.luaurs_enum && self.lexer.lookahead().ty == LexemeType::Name => self.parse_enum(),
                 Some("match") if self.starts_match() => {
                     let mut node = self.parse_match(|parser, is_arm| parser.parse_block_until(is_arm))?;
                     node.has_semicolon = self.skip_semicolon();
@@ -2564,6 +2569,7 @@ impl<'src, 'names> Parser<'src, 'names> {
         probe.luaurs_ranges = self.luaurs_ranges;
         probe.luaurs_try = self.luaurs_try;
         probe.luaurs_async = self.luaurs_async;
+        probe.luaurs_enum = self.luaurs_enum;
         probe.recursion = self.recursion;
         probe.vararg = self.vararg;
         check(&mut probe)
@@ -2620,6 +2626,101 @@ impl<'src, 'names> Parser<'src, 'names> {
             table_call: false,
             arg_location: location,
         }))
+    }
+
+    fn const_string(location: Location, text: &str) -> AstExpr {
+        AstExpr::ConstantString(Box::new(AstExprConstantString {
+            location,
+            value: text.as_bytes().into(),
+            quote_style: AstExprConstantStringQuoteStyle::QuotedSimple,
+        }))
+    }
+
+    /// `enum Name { Variant(a, b), Unit }` (`LuaursEnum`): a local `Name`
+    /// built by `table.enum("Name", "Variant", 2, "a", "b", "Unit", 0)`,
+    /// with `table` read as a global whatever is in scope.
+    fn parse_enum(&mut self) -> PResult<AstStat> {
+        let begin = self.cur_lexeme().location.begin;
+        self.advance(); // enum
+        let (name, name_loc) = self.expect_name("enum name")?;
+        let open = self.cur_lexeme();
+        if !self.accept_char(b'{') {
+            return self.fail(open.location, "Expected '{' after the enum name");
+        }
+        let mut args = vec![Self::const_string(name_loc, name.0)];
+        let mut variants: Vec<&str> = Vec::new();
+        while self.cur() != LexemeType::Char(b'}') {
+            let (variant, vloc) = self.expect_name("enum variant")?;
+            if variants.contains(&variant.0) {
+                return self.fail(vloc, format!("Duplicate variant '{}' in enum '{}'", variant.0, name.0));
+            }
+            variants.push(variant.0);
+            let mut fields: Vec<(&str, Location)> = Vec::new();
+            let paren = self.cur_lexeme();
+            if self.accept_char(b'(') {
+                while self.cur() != LexemeType::Char(b')') {
+                    let (field, floc) = self.expect_name("enum field")?;
+                    if field.0 == "tag" {
+                        return self.fail(floc, "'tag' is reserved in enum variants");
+                    }
+                    if fields.iter().any(|f| f.0 == field.0) {
+                        return self.fail(floc, format!("Duplicate field '{}' in variant '{}'", field.0, variant.0));
+                    }
+                    fields.push((field.0, floc));
+                    if !self.accept_char(b',') {
+                        break;
+                    }
+                }
+                self.expect_match(b')', &paren)?;
+            }
+            args.push(Self::const_string(vloc, variant.0));
+            args.push(AstExpr::ConstantNumber(Box::new(AstExprConstantNumber {
+                location: vloc,
+                value: fields.len() as f64,
+                parse_result: ConstantNumberParseResult::Ok,
+            })));
+            for (field, floc) in fields {
+                args.push(Self::const_string(floc, field));
+            }
+            if !self.accept_char(b',') {
+                break;
+            }
+        }
+        self.expect_match(b'}', &open)?;
+        let location = Location::new(begin, self.lexer.previous_location().end);
+        self.note_global(AstName("table"));
+        let func = AstExpr::IndexName(Box::new(AstExprIndexName {
+            location,
+            expr: AstExpr::Global(Box::new(AstExprGlobal { location, name: AstName("table") })),
+            index: AstName("enum"),
+            index_location: location,
+            op_position: location.begin,
+            op: '.',
+            private_access: false,
+        }));
+        self.n_calls += 1;
+        let value = AstExpr::Call(Box::new(AstExprCall {
+            location,
+            func,
+            type_arguments: Vec::new(),
+            args,
+            self_: false,
+            table_call: false,
+            arg_location: location,
+        }));
+        let var = self.declare_local(name, name_loc, false, None);
+        let has_semicolon = self.skip_semicolon();
+        Ok(AstStat::Local(Box::new(AstStatLocal {
+            location,
+            has_semicolon,
+            vars: vec![var],
+            values: vec![value],
+            pattern: None,
+            is_const: false,
+            is_exported: false,
+            keyword_location: None,
+            equals_sign_location: None,
+        })))
     }
 
     /// At `in`: is this `in a..b do` / `in a..=b do`?
@@ -2772,6 +2873,30 @@ impl<'src, 'names> Parser<'src, 'names> {
                 let (name, loc) = self.expect_name("in pattern")?;
                 if name.0 == "_" {
                     return Ok(AstPattern::Wildcard);
+                }
+                // `Enum.Variant` / `Enum.Variant(p, ...)` (LuaursEnum): a
+                // table whose tag is "Enum.Variant", payload by position
+                if self.luaurs_enum && mode != PatternMode::Destructure && self.cur() == LexemeType::Char(b'.') {
+                    self.advance();
+                    let (variant, vloc) = self.expect_name("enum variant in pattern")?;
+                    let tag = format!("{}.{}", name.0, variant.0);
+                    let mut fields = vec![(
+                        AstPatternKey::Field(AstName("tag")),
+                        AstPattern::Literal(Self::const_string(Location::new(loc.begin, vloc.end), &tag)),
+                    )];
+                    let paren = self.cur_lexeme();
+                    if self.accept_char(b'(') {
+                        let mut index = 1;
+                        while self.cur() != LexemeType::Char(b')') {
+                            fields.push((AstPatternKey::Index(index), self.parse_pattern(mode, bindings, seen)?));
+                            index += 1;
+                            if !self.accept_char(b',') {
+                                break;
+                            }
+                        }
+                        self.expect_match(b')', &paren)?;
+                    }
+                    return Ok(AstPattern::Table(fields));
                 }
                 let annotation = if mode == PatternMode::Destructure {
                     self.parse_optional_type_annotation()?

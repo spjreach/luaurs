@@ -1413,7 +1413,7 @@ fn plan(name: &str) -> Vec<(Test, Option<unsafe fn()>)> {
         }
         "iter.luau" => vec![(t(Some(setup_iter)), None)],
         "userdata.luau" => vec![(t(Some(setup_int64)), None)],
-        "native_integer_spills.luau" | "luaurs_match.luau" | "luaurs_destructure.luau" | "luaurs_iflet.luau" | "luaurs_ranges.luau" | "luaurs_try.luau" | "luaurs_async.luau" => at_levels(None),
+        "native_integer_spills.luau" | "luaurs_match.luau" | "luaurs_destructure.luau" | "luaurs_iflet.luau" | "luaurs_ranges.luau" | "luaurs_try.luau" | "luaurs_async.luau" | "luaurs_enum.luau" => at_levels(None),
         "native_userdata.luau" => at_levels(Some(setup_vec_userdata)),
         "promotion.luau" | "udata_direct.luau" => vec![(t(Some(setup_vec_userdata)), None)],
         "jit_inliner.luau" => {
@@ -1470,6 +1470,11 @@ pub fn run_conformance(path: &str) -> i32 {
 }
 
 unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Result<(), String> {
+    // (LuaursEnum is read by the parser and when `table` opens: on for its
+    // test, as set otherwise)
+    static ENUM_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enum_set = *ENUM_SET.get_or_init(|| luau_common::fflags::LuaursEnum.get());
+    luau_common::fflags::LuaursEnum.store(enum_set || name == "luaurs_enum.luau", std::sync::atomic::Ordering::Relaxed);
     let L = luaL_newstate();
     let g = (*L).global;
     (*g).memlimit = if test.alloc == Alloc::Limited { MIB8 } else { 0 };
@@ -1497,9 +1502,9 @@ unsafe fn run_one(name: &str, source: &[u8], test: &Test, verbose: bool) -> Resu
     let chunkname = format!("={}", name);
     let mut opts = test.opts.clone();
     opts.classes = luau_ast::parser::USER_DEFINED_CLASSES.get();
-    opts.luaurs_match = name == "luaurs_match.luau" || luau_ast::parser::LUAURS_MATCH.get();
+    opts.luaurs_match = name == "luaurs_match.luau" || name == "luaurs_enum.luau" || luau_ast::parser::LUAURS_MATCH.get();
     opts.luaurs_destructure = name == "luaurs_destructure.luau" || luau_ast::parser::LUAURS_DESTRUCTURE.get();
-    opts.luaurs_if_let = name == "luaurs_iflet.luau" || luau_ast::parser::LUAURS_IF_LET.get();
+    opts.luaurs_if_let = name == "luaurs_iflet.luau" || name == "luaurs_enum.luau" || luau_ast::parser::LUAURS_IF_LET.get();
     opts.luaurs_try = name == "luaurs_try.luau" || luau_ast::parser::LUAURS_TRY.get();
     opts.luaurs_ranges = name == "luaurs_ranges.luau" || luau_ast::parser::LUAURS_RANGES.get();
     opts.luaurs_async = name == "luaurs_async.luau" || luau_ast::parser::LUAURS_ASYNC.get();

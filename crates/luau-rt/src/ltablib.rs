@@ -637,7 +637,73 @@ const TAB_FUNCS: &[luaL_Reg] = &[
 
 pub unsafe fn luaopen_table(L: *mut lua_State) -> i32 {
     luaL_register(L, Some("table"), TAB_FUNCS);
+    // (only with the flag: otherwise the library is exactly C++ Luau's)
+    if luau_common::fflags::LuaursEnum.get() {
+        lua_pushcfunction(L, tenum, Some("enum"));
+        lua_setfield(L, -2, "enum");
+    }
     lua_pushcfunction(L, tunpack, Some("unpack"));
     lua_setglobal(L, "unpack");
+    1
+}
+
+/// `table.enum(name, variant, n, field1..fieldn, variant, n, ...)`: what an
+/// `enum` declaration compiles to (`LuaursEnum`). Returns a frozen table:
+/// a variant with fields is a constructor, one without is a frozen value
+/// `{ tag = "Name.Variant" }`.
+unsafe fn tenum(L: *mut lua_State) -> i32 {
+    let name = String::from_utf8_lossy(luaL_checkstring(L, 1)).into_owned();
+    let top = lua_gettop(L);
+    lua_createtable(L, 0, 0);
+    let e = lua_gettop(L);
+    let mut i = 2;
+    while i <= top {
+        let variant = String::from_utf8_lossy(luaL_checkstring(L, i)).into_owned();
+        let n = luaL_checkinteger(L, i + 1);
+        luaL_argcheck(L, n >= 0 && i + 1 + n <= top, i + 1, "invalid enum field count");
+        let tag = format!("{name}.{variant}");
+        if n == 0 {
+            lua_createtable(L, 0, 1);
+            lua_pushstring(L, &tag);
+            lua_setfield(L, -2, "tag");
+            lua_setreadonly(L, -1, 1);
+        } else {
+            lua_pushstring(L, &tag);
+            lua_createtable(L, n, 0);
+            for k in 1..=n {
+                luaL_checkstring(L, i + 1 + k);
+                lua_pushvalue(L, i + 1 + k);
+                lua_rawseti(L, -2, k);
+            }
+            lua_pushcclosurek(L, enum_variant, Some("enum variant"), 2, None);
+        }
+        lua_setfield(L, e, &variant);
+        i += 2 + n;
+    }
+    lua_setreadonly(L, e, 1);
+    1
+}
+
+/// A variant's constructor: upvalues are its tag and its field names.
+/// Builds a frozen `{ v1, ..., vn, tag = tag, field1 = v1, ... }`.
+unsafe fn enum_variant(L: *mut lua_State) -> i32 {
+    let n = lua_objlen(L, lua_upvalueindex(2));
+    let got = lua_gettop(L);
+    if got != n {
+        let tag = String::from_utf8_lossy(lua_tostring(L, lua_upvalueindex(1)).unwrap_or(b"?")).into_owned();
+        luaL_error(L, &format!("{tag} expects {n} value{}, got {got}", if n == 1 { "" } else { "s" }));
+    }
+    lua_createtable(L, n, n + 1);
+    let t = lua_gettop(L);
+    for k in 1..=n {
+        lua_pushvalue(L, k);
+        lua_rawseti(L, t, k);
+        lua_rawgeti(L, lua_upvalueindex(2), k);
+        lua_pushvalue(L, k);
+        lua_rawset(L, t);
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_setfield(L, t, "tag");
+    lua_setreadonly(L, t, 1);
     1
 }
