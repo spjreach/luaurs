@@ -540,7 +540,9 @@ impl Recorder {
                 if let Some(r) = r {
                     let tv = self.root_base.add(slot);
                     match IrType::of_tag((*tv).tt) {
-                        Some(ty) => self.b.trace.insts[r.index()].ty = ty,
+                        Some(ty) if self.b.trace.ty(r) == IrType::Nil || self.b.trace.ty(r) == ty => {
+                            self.b.trace.insts[r.index()].ty = ty;
+                        }
                         _ => return Step::Abort(AbortReason::UnsupportedType("builtin result type")),
                     }
                 }
@@ -2030,6 +2032,7 @@ impl Recorder {
         }
         let mut args = [Ref(0); 3];
         let mut nargs = 0;
+        let mut fourth = None;
         if op == O::FastCall as u8 {
             // the CALL's own arguments, already in place
             let top = self.top;
@@ -2041,9 +2044,12 @@ impl Recorder {
                 self.clear_top_at = Some(call_at as u32 + 1);
             }
             if nargs > 3 {
-                return Err(unsupported_type("builtin with many arguments"));
+                if nargs != 4 || bfid != B::Bit32Replace as u8 {
+                    return Err(unsupported_type("builtin with many arguments"));
+                }
+                fourth = Some(self.read(ra + 4, base)?);
             }
-            for k in 0..nargs {
+            for k in 0..nargs.min(3) {
                 args[k] = self.read(ra + 1 + k, base)?;
             }
         } else {
@@ -2063,14 +2069,40 @@ impl Recorder {
             args[2] = self.read(((aux >> 8) & 0xff) as usize, base)?;
             nargs = 3;
         }
-        if bfid == B::Vector as u8 && nres == 1 && (2..=3).contains(&nargs) && args[..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number) {
+        if bfid == B::Vector as u8
+            && (nres == 1 || (nres <= 0 && !fflags::TRACE_KEEPBUILTINS.get()))
+            && (2..=3).contains(&nargs)
+            && args[..nargs].iter().all(|a| self.b.trace.ty(*a) == IrType::Number)
+        {
             // vector.create(x, y[, z]) of numbers: built in place (the
             // interpreter's builtin succeeds and skips the CALL)
+            self.guard_safeenv(clr);
             let z = if nargs == 3 { args[2] } else { self.b.knum(0.0) };
             let v = self.b.emit(Op::VMake { x: args[0], y: args[1], z }, IrType::Vector);
-            self.b.set_slot(ra, v);
-            self.pending = Some((None, 0, call_at as u32 + 1, false));
+            if nres != 0 {
+                self.b.set_slot(ra, v);
+            }
+            self.pending = Some((None, self.b.off + ra, call_at as u32 + 1, nres < 0));
             return Ok(());
+        }
+        let next = call_at as u32 + 1;
+        if !fflags::TRACE_KEEPBUILTINS.get() && nres <= 1 {
+            let all_args = [args[0], args[1], args[2], fourth.unwrap_or_default()];
+            let all_args = &all_args[..nargs];
+            let result = self.record_bit32(bfid, all_args, clr).map(Some)
+                .or_else(|| self.record_buffer(bfid, all_args, nres, clr))
+                .or_else(|| self.record_integer(bfid, all_args, clr).map(Some));
+            if let Some(result) = result {
+                let result = result.filter(|_| nres != 0);
+                if let Some(result) = result {
+                    self.b.set_slot(ra, result);
+                }
+                self.pending = Some((result, self.b.off + ra, next, nres < 0));
+                return Ok(());
+            }
+        }
+        if fourth.is_some() {
+            return Err(unsupported_type(METHOD_JIT_BUILTIN));
         }
         if nres > 1 || as_call {
             // several results: the call of the builtin's function (the
@@ -2201,6 +2233,252 @@ impl Recorder {
             self.builtin_undo = Some((v, None));
         }
         Ok(())
+    }
+
+    fn number_bits(&mut self, a: Ref) -> Ref {
+        match self.b.trace.inst(a).op {
+            Op::KNum(n) => self.b.ki32(crate::lnumutils::luai_num2unsigned(n) as i32),
+            Op::BitsToNum(bits) => bits,
+            _ => self.b.emit(Op::NumToBits(a), IrType::I32),
+        }
+    }
+
+    fn truncate_i32(&mut self, a: Ref) -> Ref {
+        match self.b.trace.inst(a).op {
+            Op::KNum(n) => self.b.ki32(crate::lvmexecute::d2i_trunc(n)),
+            _ => self.b.emit(Op::TruncI32(a), IrType::I32),
+        }
+    }
+
+    unsafe fn record_bit32(&mut self, bfid: u8, args: &[Ref], cl: Ref) -> Option<Ref> {
+        use luau_common::bytecode::BuiltinFunction as B;
+        use super::ir::instruction::{IntBin as Bin, IntUnary as Unary};
+
+        // Match the builtin's fast path. Out-of-range shifts and bad field
+        // arguments exit before FASTCALL, so the VM runs the same fallback.
+        let id = B::try_from(bfid).ok()?;
+        match (id, args.len()) {
+            (B::Bit32Band | B::Bit32Bor | B::Bit32Bxor | B::Bit32Btest, 2..=3)
+            | (B::Bit32Bnot | B::Bit32Byteswap, 1)
+            | (B::Bit32Lshift | B::Bit32Rshift | B::Bit32Arshift | B::Bit32Lrotate | B::Bit32Rrotate | B::Bit32ExtractK, 2)
+            | (B::Bit32Extract, 2..=3)
+            | (B::Bit32Replace, 3..=4) => {}
+            _ => return None,
+        }
+        if args.iter().any(|&r| self.b.trace.ty(r) != IrType::Number) {
+            return None;
+        }
+        let packed = if id == B::Bit32ExtractK {
+            let Op::KNum(n) = self.b.trace.inst(args[1]).op else { return None };
+            Some(n as i32)
+        } else {
+            None
+        };
+        self.guard_safeenv(cl);
+        let a = self.number_bits(args[0]);
+        let bits = match id {
+            B::Bit32Band | B::Bit32Bor | B::Bit32Bxor | B::Bit32Btest => {
+                let kind = match id {
+                    B::Bit32Bor => Bin::Or,
+                    B::Bit32Bxor => Bin::Xor,
+                    _ => Bin::And,
+                };
+                let mut bits = a;
+                for &r in &args[1..] {
+                    let rhs = self.number_bits(r);
+                    bits = self.b.emit(Op::IntBin(kind, bits, rhs), IrType::I32);
+                }
+                if id == B::Bit32Btest {
+                    return Some(self.b.emit(Op::IntUnary(Unary::Nonzero, bits), IrType::Boolean));
+                }
+                bits
+            }
+            B::Bit32Bnot | B::Bit32Byteswap => {
+                let kind = if id == B::Bit32Bnot { Unary::Not } else { Unary::Swap };
+                self.b.emit(Op::IntUnary(kind, a), IrType::I32)
+            }
+            B::Bit32Extract | B::Bit32ExtractK | B::Bit32Replace => {
+                let replace = id == B::Bit32Replace;
+                let field_arg = if replace { 2 } else { 1 };
+                let (field, mask) = if let Some(fw) = packed {
+                    (self.b.ki32(fw & 31), self.b.ki32((u32::MAX >> (31 - (fw >> 5))) as i32))
+                } else {
+                    let field = self.truncate_i32(args[field_arg]);
+                    let width = if let Some(&w) = args.get(field_arg + 1) {
+                        self.truncate_i32(w)
+                    } else {
+                        self.b.ki32(1)
+                    };
+                    let one = self.b.ki32(1);
+                    let limit = self.b.ki32(33);
+                    let snap = self.b.snapshot();
+                    for (cmp, x, y) in [(Cmp::ULt, field, limit), (Cmp::Le, one, width), (Cmp::Le, width, limit)] {
+                        self.b.emit(Op::Guard { cmp, a: x, b: y, snap }, IrType::Nil);
+                    }
+                    let end = self.b.emit(Op::AddI32(field, width), IrType::I32);
+                    self.b.emit(Op::Guard { cmp: Cmp::ULt, a: end, b: limit, snap }, IrType::Nil);
+                    let mask = if let Op::KI32(w @ 1..=32) = self.b.trace.inst(width).op {
+                        self.b.ki32((u32::MAX >> (32 - w)) as i32)
+                    } else {
+                        let size = self.b.ki32(32);
+                        let shift = self.b.emit(Op::IntBin(Bin::Sub, size, width), IrType::I32);
+                        let ones = self.b.ki32(-1);
+                        self.b.emit(Op::IntBin(Bin::Shr, ones, shift), IrType::I32)
+                    };
+                    (field, mask)
+                };
+                if replace {
+                    let v = self.number_bits(args[1]);
+                    let v = self.b.emit(Op::IntBin(Bin::And, v, mask), IrType::I32);
+                    let v = self.b.emit(Op::IntBin(Bin::Shl, v, field), IrType::I32);
+                    let mask = self.b.emit(Op::IntBin(Bin::Shl, mask, field), IrType::I32);
+                    let mask = self.b.emit(Op::IntUnary(Unary::Not, mask), IrType::I32);
+                    let a = self.b.emit(Op::IntBin(Bin::And, a, mask), IrType::I32);
+                    self.b.emit(Op::IntBin(Bin::Or, a, v), IrType::I32)
+                } else {
+                    let a = self.b.emit(Op::IntBin(Bin::Shr, a, field), IrType::I32);
+                    self.b.emit(Op::IntBin(Bin::And, a, mask), IrType::I32)
+                }
+            }
+            _ => {
+                let kind = match id {
+                    B::Bit32Lshift => Bin::Shl,
+                    B::Bit32Rshift => Bin::Shr,
+                    B::Bit32Arshift => Bin::Sar,
+                    B::Bit32Lrotate => Bin::Rol,
+                    B::Bit32Rrotate => Bin::Ror,
+                    _ => unreachable!(),
+                };
+                let count = self.truncate_i32(args[1]);
+                if !matches!(kind, Bin::Rol | Bin::Ror)
+                    && !matches!(self.b.trace.inst(count).op, Op::KI32(0..=31))
+                {
+                    let limit = self.b.ki32(32);
+                    let snap = self.b.snapshot();
+                    self.b.emit(Op::Guard { cmp: Cmp::ULt, a: count, b: limit, snap }, IrType::Nil);
+                }
+                self.b.emit(Op::IntBin(kind, a, count), IrType::I32)
+            }
+        };
+        Some(self.b.emit(Op::BitsToNum(bits), IrType::Number))
+    }
+
+    unsafe fn record_buffer(&mut self, bfid: u8, args: &[Ref], nres: i32, cl: Ref) -> Option<Option<Ref>> {
+        use luau_common::bytecode::BuiltinFunction as B;
+        use super::ir::instruction::BufferElem as E;
+        let (elem, store) = match B::try_from(bfid).ok()? {
+            B::BufferReadU8 => (E::U8, false),
+            B::BufferReadI8 => (E::I8, false),
+            B::BufferReadU16 => (E::U16, false),
+            B::BufferReadI16 => (E::I16, false),
+            B::BufferReadU32 => (E::U32, false),
+            B::BufferReadI32 => (E::I32, false),
+            B::BufferReadF32 => (E::F32, false),
+            B::BufferReadF64 => (E::F64, false),
+            B::BufferReadInteger => (E::Integer, false),
+            B::BufferWriteU8 => (E::U8, true),
+            B::BufferWriteU16 => (E::U16, true),
+            B::BufferWriteU32 => (E::U32, true),
+            B::BufferWriteF32 => (E::F32, true),
+            B::BufferWriteF64 => (E::F64, true),
+            B::BufferWriteInteger => (E::Integer, true),
+            _ => return None,
+        };
+        if args.len() != if store { 3 } else { 2 } {
+            return None;
+        }
+        let ty = if elem == E::Integer { IrType::Integer } else { IrType::Number };
+        let buf = args[0];
+        if self.b.trace.ty(buf) != IrType::Buffer || self.b.trace.ty(args[1]) != IrType::Number
+            || (store && (nres != 0 || self.b.trace.ty(args[2]) != ty))
+        {
+            return None;
+        }
+        self.guard_safeenv(cl);
+        let offset = self.truncate_i32(args[1]);
+        let snap = self.b.snapshot();
+        let addr = self.b.emit(Op::BufferAddr { buf, offset, elem, snap }, IrType::Ptr);
+        if store {
+            let value = if matches!(elem, E::U8 | E::U16 | E::U32) { self.number_bits(args[2]) } else { args[2] };
+            self.b.emit(Op::BufferStore { addr, elem, value }, IrType::Nil);
+            Some(None)
+        } else {
+            Some(Some(self.b.emit(Op::BufferLoad { addr, elem }, ty)))
+        }
+    }
+
+    unsafe fn record_integer(&mut self, bfid: u8, args: &[Ref], cl: Ref) -> Option<Ref> {
+        use luau_common::bytecode::BuiltinFunction as B;
+        use super::ir::instruction::{IntBin as Bin, IntUnary as Unary};
+
+        let id = B::try_from(bfid).ok()?;
+        let ty = if id == B::IntegerCreate { IrType::Number } else { IrType::Integer };
+        let folded = matches!(id, B::IntegerBand | B::IntegerBor | B::IntegerBxor | B::IntegerBtest);
+        let arity_ok = match id {
+            B::IntegerCreate | B::IntegerToNumber | B::IntegerNeg | B::IntegerBnot | B::IntegerBswap => args.len() == 1,
+            B::IntegerBand | B::IntegerBor | B::IntegerBxor | B::IntegerBtest => !args.is_empty(),
+            B::IntegerAdd | B::IntegerSub | B::IntegerMul | B::IntegerMin | B::IntegerMax
+            | B::IntegerDiv | B::IntegerRem | B::IntegerUDiv | B::IntegerURem
+            | B::IntegerLshift | B::IntegerRshift | B::IntegerLrotate | B::IntegerRrotate
+            | B::IntegerLt | B::IntegerLe | B::IntegerGt | B::IntegerGe
+            | B::IntegerUlt | B::IntegerUle | B::IntegerUgt | B::IntegerUge => args.len() == 2,
+            _ => return None,
+        };
+        if !arity_ok || args.iter().any(|&r| self.b.trace.ty(r) != ty) {
+            return None;
+        }
+        self.guard_safeenv(cl);
+        let a = args[0];
+        let (op, result) = match id {
+            B::IntegerCreate => (Op::IntFromNum { value: a, snap: self.b.snapshot() }, IrType::Integer),
+            B::IntegerToNumber => (Op::I64ToNum(a, 0), IrType::Number),
+            B::IntegerNeg => (Op::IntUnary(Unary::Neg, a), IrType::Integer),
+            B::IntegerBnot => (Op::IntUnary(Unary::Not, a), IrType::Integer),
+            B::IntegerBswap => (Op::IntUnary(Unary::Swap, a), IrType::Integer),
+            B::IntegerLt | B::IntegerLe | B::IntegerGt | B::IntegerGe
+            | B::IntegerUlt | B::IntegerUle | B::IntegerUgt | B::IntegerUge => {
+                let b = args[1];
+                let (a, b) = if matches!(id, B::IntegerGt | B::IntegerGe | B::IntegerUgt | B::IntegerUge) { (b, a) } else { (a, b) };
+                let unsigned = matches!(id, B::IntegerUlt | B::IntegerUle | B::IntegerUgt | B::IntegerUge);
+                let equal = matches!(id, B::IntegerLe | B::IntegerGe | B::IntegerUle | B::IntegerUge);
+                (Op::IntCompare { a, b, unsigned, equal }, IrType::Boolean)
+            }
+            B::IntegerDiv | B::IntegerRem | B::IntegerUDiv | B::IntegerURem => {
+                let signed = matches!(id, B::IntegerDiv | B::IntegerRem);
+                let rem = matches!(id, B::IntegerRem | B::IntegerURem);
+                (Op::IntDiv { a, b: args[1], signed, rem, snap: self.b.snapshot() }, IrType::Integer)
+            }
+            _ => {
+                let kind = match id {
+                    B::IntegerAdd => Bin::Add,
+                    B::IntegerSub => Bin::Sub,
+                    B::IntegerMul => Bin::Mul,
+                    B::IntegerBand | B::IntegerBtest => Bin::And,
+                    B::IntegerBor => Bin::Or,
+                    B::IntegerBxor => Bin::Xor,
+                    B::IntegerMin => Bin::Min,
+                    B::IntegerMax => Bin::Max,
+                    B::IntegerLshift => Bin::Shl,
+                    B::IntegerRshift => Bin::Shr,
+                    B::IntegerLrotate => Bin::Rol,
+                    B::IntegerRrotate => Bin::Ror,
+                    _ => unreachable!(),
+                };
+                if folded {
+                    let mut result = a;
+                    for &b in &args[1..] {
+                        result = self.b.emit(Op::IntBin(kind, result, b), IrType::Integer);
+                    }
+                    return Some(if id == B::IntegerBtest {
+                        self.b.emit(Op::IntUnary(Unary::Nonzero, result), IrType::Boolean)
+                    } else {
+                        result
+                    });
+                }
+                (Op::IntBin(kind, a, args[1]), IrType::Integer)
+            }
+        };
+        Some(self.b.emit(op, result))
     }
 
     /// Exits unless the environment of closure `cl` is still safe (its
@@ -3504,6 +3782,7 @@ impl Recorder {
                 | Op::GuardSame { .. }
                 | Op::GuardDiff { .. }
                 | Op::NumToI32 { .. }
+                | Op::BufferAddr { .. }
                 | Op::ASize(_)
         )
     }
@@ -3939,10 +4218,9 @@ fn math1_supported(bfid: u8) -> bool {
     [B::MathSqrt, B::MathFloor, B::MathCeil, B::MathAbs].iter().any(|&b| b as u8 == bfid)
 }
 
-/// Builtins of the bit32, integer and buffer libraries, and vector.create
-/// (when not of numbers): the method JIT compiles them inline, a trace can
-/// only call them. (vector.dot / magnitude are left to traces: n-body-vector
-/// ran 1.85x slower without its trace.)
+/// Builtin families the method JIT handles efficiently. Leave unsupported
+/// argument shapes in these families to it. vector.dot and magnitude still
+/// use the trace's generic builtin path, which n-body-vector relies on.
 fn method_jit_inlines(bfid: u8) -> bool {
     let name = builtin_name(bfid);
     name == "builtin:Vector" || ["builtin:Bit32", "builtin:Integer", "builtin:Buffer"].iter().any(|p| name.starts_with(p))
@@ -3952,6 +4230,21 @@ pub(crate) fn remap_operands(op: &mut Op, rm: &dyn Fn(Ref) -> Ref) {
     use Op::*;
     match op {
         Guard { a, b, .. } => {
+            *a = rm(*a);
+            *b = rm(*b);
+        }
+        NumToBits(a) | BitsToNum(a) | IntUnary(_, a) => *a = rm(*a),
+        BufferAddr { buf, offset, .. } => {
+            *buf = rm(*buf);
+            *offset = rm(*offset);
+        }
+        BufferLoad { addr, .. } => *addr = rm(*addr),
+        BufferStore { addr, value, .. } => {
+            *addr = rm(*addr);
+            *value = rm(*value);
+        }
+        IntFromNum { value, .. } => *value = rm(*value),
+        IntBin(_, a, b) | IntCompare { a, b, .. } | IntDiv { a, b, .. } => {
             *a = rm(*a);
             *b = rm(*b);
         }
@@ -4083,6 +4376,9 @@ pub(crate) fn set_snapshot(op: &mut Op, s: SnapId) {
         | GuardSame { snap, .. }
         | GuardDiff { snap, .. }
         | NumToI32 { snap, .. }
+        | BufferAddr { snap, .. }
+        | IntFromNum { snap, .. }
+        | IntDiv { snap, .. }
         | XLoad { snap, .. }
         | GuardPlainTable { snap, .. }
         | GuardFlag { snap, .. }

@@ -86,8 +86,8 @@ for hot in 56 2 1; do
     LUAU_TRACE_HOTLOOP=$hot TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
 done
 LUAU_TRACE_REGS=1 TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
-# bit32 / integer / buffer / vector builtins called from traces (by default
-# those loops are left to the method JIT)
+# Exercise generic calls for builtins that default to inline trace IR or
+# leave the loop to the method JIT.
 for suite in tests/jit tests/trace; do
     LUAU_TRACE_KEEPBUILTINS=1 LUAU_TRACE_HOTLOOP=2 TRACE=1 SUITE=$suite bash tools/jitdiff.sh
 done

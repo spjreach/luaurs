@@ -609,7 +609,7 @@ pub(super) fn int_builtin(bfid: u32) -> Option<u8> {
 
 /// rax = rax <kind> rcx for the two-operand kinds of `int_builtin`
 /// (clobbers rcx, rdx).
-pub(super) fn emit_int_op(a: &mut Asm, kind: u8) {
+pub(crate) fn emit_int_op(a: &mut Asm, kind: u8) {
     match kind {
         0 => a.alu64_rr(0x01, R::Rax, R::Rcx),
         1 => a.alu64_rr(0x29, R::Rax, R::Rcx),

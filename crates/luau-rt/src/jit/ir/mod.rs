@@ -7,7 +7,7 @@ pub mod instruction;
 pub mod types;
 
 use crate::jit::trace::Trace;
-use instruction::{Op, Ref};
+use instruction::{BufferElem, IntUnary, Op, Ref};
 use types::IrType;
 
 /// Checks the structural invariants every pass and the backend rely on:
@@ -80,6 +80,24 @@ pub fn validate(t: &Trace) -> Result<(), String> {
                 num(a) && num(b) && inst.ty == IrType::Number
             }
             Op::Neg(a) | Op::Math1(_, a) => num(a) && inst.ty == IrType::Number,
+            Op::NumToBits(a) => num(a) && inst.ty == IrType::I32,
+            Op::BitsToNum(a) => t.ty(*a) == IrType::I32 && inst.ty == IrType::Number,
+            Op::IntFromNum { value, .. } => num(value) && inst.ty == IrType::Integer,
+            Op::IntUnary(kind, a) => matches!(t.ty(*a), IrType::I32 | IrType::Integer)
+                && inst.ty == if *kind == IntUnary::Nonzero { IrType::Boolean } else { t.ty(*a) },
+            Op::IntBin(_, a, b) => matches!(inst.ty, IrType::I32 | IrType::Integer)
+                && t.ty(*a) == inst.ty && t.ty(*b) == inst.ty,
+            Op::IntDiv { a, b, .. } => t.ty(*a) == IrType::Integer && t.ty(*b) == IrType::Integer && inst.ty == IrType::Integer,
+            Op::IntCompare { a, b, .. } => t.ty(*a) == IrType::Integer && t.ty(*b) == IrType::Integer && inst.ty == IrType::Boolean,
+            Op::BufferAddr { buf, offset, .. } => t.ty(*buf) == IrType::Buffer && t.ty(*offset) == IrType::I32 && inst.ty == IrType::Ptr,
+            Op::BufferLoad { addr, elem } => t.ty(*addr) == IrType::Ptr
+                && inst.ty == if *elem == BufferElem::Integer { IrType::Integer } else { IrType::Number },
+            Op::BufferStore { addr, elem, value } => t.ty(*addr) == IrType::Ptr && inst.ty == IrType::Nil
+                && t.ty(*value) == match elem {
+                    BufferElem::Integer => IrType::Integer,
+                    BufferElem::F32 | BufferElem::F64 => IrType::Number,
+                    _ => IrType::I32,
+                },
             Op::AddI32(a, b) => t.ty(*a) == IrType::I32 && t.ty(*b) == IrType::I32,
             Op::ASize(tab) | Op::GuardPlainTable { t: tab, .. } => t.ty(*tab) == IrType::Table,
             Op::ARef { t: tab, idx } => matches!(t.ty(*tab), IrType::Table | IrType::Ptr) && t.ty(*idx) == IrType::I32 && inst.ty == IrType::Ptr,

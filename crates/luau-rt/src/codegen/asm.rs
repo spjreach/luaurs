@@ -1064,6 +1064,13 @@ impl Asm {
         self.byte(0xc0 | ((index as u8 & 7) << 3) | (base as u8 & 7));
     }
     /// cmovcc r64, r64
+    pub fn setcc(&mut self, c: Cond, dst: R) {
+        self.rex(false, 0, 0, dst as u8, true);
+        self.byte(0x0f);
+        self.byte(0x90 | c as u8);
+        self.modrm_rr(0, dst as u8);
+    }
+
     pub fn cmov64(&mut self, c: Cond, dst: R, src: R) {
         self.rex(true, dst as u8, 0, src as u8, false);
         self.byte(0x0f);

@@ -14,7 +14,7 @@
 
 use luau_common::fflags;
 use crate::codegen::asm::{Asm, Cond, Label, R, X};
-use crate::jit::ir::instruction::{Cmp, Op, Ref, SnapId};
+use crate::jit::ir::instruction::{BufferElem, Cmp, IntBin, IntUnary, Op, Ref, SnapId};
 use crate::jit::ir::types::IrType;
 use crate::jit::snapshots::Snapshot;
 use crate::jit::trace::{ExitValue, Trace};
@@ -161,19 +161,23 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
         }
     }
     let deferred: Vec<bool> = (0..n).map(|i| matches!(t.insts[i].op, Op::I32ToNum(_) | Op::I64ToNum(..)) && !operand_use[i]).collect();
-    // I32 constants used only by integer adds / ands: immediates, no
-    // register
+    // Integer constants consumed exclusively by immediate operands need no home.
     let mut imm_only = vec![true; n];
     for x in &t.insts {
         let imm_user = matches!(x.op, Op::AddI32(..) | Op::AndI32(..) | Op::AddI64(..) | Op::SubI64(..) | Op::MulI64(..));
+        let bin_imm = if let Op::IntBin(kind, lhs, rhs) = x.op {
+            int_bin_immediate(t, kind, lhs, rhs).and_then(|(src, imm, _)| (src != imm).then_some(imm))
+        } else {
+            None
+        };
         for o in x.operands() {
-            if !imm_user {
+            if !imm_user && bin_imm != Some(o) {
                 imm_only[o.index()] = false;
             }
         }
     }
     for (i, f) in imm_only.iter_mut().enumerate() {
-        *f = *f && (matches!(t.insts[i].op, Op::KI32(_)) || matches!(t.insts[i].op, Op::KI64(k) if i32::try_from(k).is_ok()));
+        *f = *f && (matches!(t.insts[i].op, Op::KI32(_) | Op::KInt(_)) || matches!(t.insts[i].op, Op::KI64(k) if i32::try_from(k).is_ok()));
     }
     // and integer + constant values only those conversions read: added in
     // the exit code too (an index + 1 kept for exits)
@@ -2024,6 +2028,224 @@ pub unsafe fn compile(t: &Trace, end: super::End) -> Result<Code, String> {
                     a.cvttsd2si_x(d, f(*x)?);
                 }
             }
+            Op::BufferAddr { buf, offset, elem, snap } => {
+                let buf = g(*buf)?;
+                a.mov_rr32(R::Rax, g(*offset)?);
+                a.lea(R::Rdx, R::Rax, elem.size() - 1);
+                a.load32(R::Rcx, buf, offset_of!(Buffer, len) as i32);
+                // Widen before adding the access size. A negative offset
+                // converted to u32 must not wrap back into the buffer.
+                a.cmp_rr(R::Rdx, R::Rcx);
+                a.jcc(Cond::AE, stub(*snap));
+                if let Home::G(dst) = dst {
+                    a.set_index(R::Rax);
+                    a.lea(dst, buf, Buffer::DATA_OFFSET as i32);
+                }
+            }
+            Op::BufferLoad { addr, elem } => {
+                match (dst, elem) {
+                    (Home::G(dst), BufferElem::Integer) => a.load(dst, g(*addr)?, 0),
+                    (Home::F(dst), BufferElem::F64) => a.movsd_load(dst, g(*addr)?, 0),
+                    (Home::F(dst), BufferElem::F32) => a.cvtss2sd_m(dst, g(*addr)?, 0),
+                    (Home::F(dst), elem) => {
+                        let kind = match elem {
+                            BufferElem::U8 => 0,
+                            BufferElem::I8 => 1,
+                            BufferElem::U16 => 2,
+                            BufferElem::I16 => 3,
+                            BufferElem::U32 => 4,
+                            BufferElem::I32 => 5,
+                            _ => unreachable!(),
+                        };
+                        a.load_ext(kind, R::Rax, g(*addr)?, 0);
+                        a.cvtsi2sd64(dst, R::Rax);
+                    }
+                    _ => {}
+                }
+            }
+            Op::BufferStore { addr, elem, value } => {
+                let addr = g(*addr)?;
+                match elem {
+                    BufferElem::F64 => a.movsd_store(addr, 0, f(*value)?),
+                    BufferElem::F32 => {
+                        a.cvtsd2ss(X(0), f(*value)?);
+                        a.movss_store(addr, 0, X(0));
+                    }
+                    BufferElem::Integer => a.store(addr, 0, g(*value)?),
+                    _ => a.store_sized(elem.size() as u8, addr, 0, g(*value)?),
+                }
+            }
+            Op::IntFromNum { value, snap } => {
+                let src = f(*value)?;
+                let dst = if let Home::G(d) = dst { d } else { R::Rax };
+                a.cvttsd2si64_x(dst, src);
+                a.cvtsi2sd64(X(0), dst);
+                a.ucomisd(X(0), src);
+                a.jcc(Cond::NE, stub(*snap));
+                a.jcc(Cond::P, stub(*snap));
+            }
+            Op::IntCompare { a: lhs, b: rhs, unsigned, equal } => {
+                if let Home::G(dst) = dst {
+                    a.cmp_rr(g(*lhs)?, g(*rhs)?);
+                    a.mov_ri(dst, 0);
+                    let condition = match (unsigned, equal) {
+                        (true, true) => Cond::BE,
+                        (true, false) => Cond::B,
+                        (false, true) => Cond::LE,
+                        (false, false) => Cond::L,
+                    };
+                    a.setcc(condition, dst);
+                }
+            }
+            Op::IntDiv { a: lhs, b: rhs, signed, rem, snap } => {
+                let rhs = g(*rhs)?;
+                a.mov_rr(R::Rax, g(*lhs)?);
+                a.test_rr(rhs, rhs);
+                a.jcc(Cond::E, stub(*snap));
+                let done = a.label();
+                if *signed {
+                    let normal = a.label();
+                    a.cmp_ri(rhs, -1);
+                    a.jcc(Cond::NE, normal);
+                    if *rem {
+                        a.mov_ri(R::Rdx, 0);
+                    } else {
+                        a.mov_ri64(R::Rdx, i64::MIN as u64);
+                        a.cmp_rr(R::Rax, R::Rdx);
+                        a.jcc(Cond::E, stub(*snap));
+                        a.unary64(3, R::Rax);
+                    }
+                    a.jmp(done);
+                    a.bind(normal);
+                    a.cqo();
+                    a.div64(7, rhs);
+                } else {
+                    a.mov_ri(R::Rdx, 0);
+                    a.div64(6, rhs);
+                }
+                a.bind(done);
+                if let Home::G(dst) = dst {
+                    a.mov_rr(dst, if *rem { R::Rdx } else { R::Rax });
+                }
+            }
+            Op::NumToBits(x) => {
+                if let Home::G(d) = dst {
+                    a.cvttsd2si64_x(d, f(*x)?);
+                }
+            }
+            Op::BitsToNum(x) => {
+                if let Home::F(d) = dst {
+                    a.mov_rr32(R::Rax, g(*x)?);
+                    a.cvtsi2sd64(d, R::Rax);
+                }
+            }
+            Op::IntUnary(kind, x) => {
+                if let Home::G(d) = dst {
+                    let src = g(*x)?;
+                    let wide = t.ty(*x) == IrType::Integer;
+                    if *kind == IntUnary::Nonzero {
+                        if wide {
+                            a.test_rr(src, src);
+                        } else {
+                            a.test32_rr(src, src);
+                        }
+                        a.mov_ri(d, 0);
+                        a.setcc(Cond::NE, d);
+                    } else {
+                        move_int(&mut a, d, src, wide);
+                        match (kind, wide) {
+                            (IntUnary::Not, false) => a.not32(d),
+                            (IntUnary::Not, true) => a.unary64(2, d),
+                            (IntUnary::Neg, true) => a.unary64(3, d),
+                            (IntUnary::Swap, false) => a.bswap32(d),
+                            (IntUnary::Swap, true) => a.bswap64(d),
+                            _ => return Err("unsupported integer unary operation".into()),
+                        }
+                    }
+                }
+            }
+            Op::IntBin(kind, x, y) => {
+                if let Home::G(d) = dst {
+                    let wide = inst.ty == IrType::Integer;
+                    let immediate = int_bin_immediate(t, *kind, *x, *y);
+                    if let Some(ext) = int_shift_ext(*kind) {
+                        let src = g(*x)?;
+                        let reverse = wide && matches!(kind, IntBin::Shl | IntBin::Shr);
+                        if let Some((_, _, k)) = immediate {
+                            if reverse && !(-63..=63).contains(&k) {
+                                a.mov_ri(d, 0);
+                            } else {
+                                move_int(&mut a, d, src, wide);
+                                let (ext, k) = if reverse && k < 0 { (ext ^ 1, -k) } else { (ext, k) };
+                                let count = (k & if wide { 63 } else { 31 }) as u8;
+                                if count != 0 {
+                                    if wide { a.shift64_ri(ext, d, count); } else { a.shift32_ri(ext, d, count); }
+                                }
+                            }
+                        } else if reverse {
+                            a.mov_rr(R::Rax, src);
+                            a.mov_rr(R::Rcx, g(*y)?);
+                            crate::codegen::x64::emit_int_op(&mut a, if ext == 4 { 8 } else { 9 });
+                            a.mov_rr(d, R::Rax);
+                        } else {
+                            a.mov_rr32(R::Rcx, g(*y)?);
+                            move_int(&mut a, d, src, wide);
+                            if wide { a.shift64_cl(ext, d); } else { a.shift32_cl(ext, d); }
+                        }
+                    } else if matches!(kind, IntBin::Min | IntBin::Max) {
+                        let (lhs, rhs) = (g(*x)?, g(*y)?);
+                        a.cmp_rr(lhs, rhs);
+                        let larger = if *kind == IntBin::Max { Cond::L } else { Cond::G };
+                        if d == rhs {
+                            a.cmov64(if *kind == IntBin::Max { Cond::G } else { Cond::L }, d, lhs);
+                        } else {
+                            move_int(&mut a, d, lhs, true);
+                            a.cmov64(larger, d, rhs);
+                        }
+                    } else {
+                        let src = g(immediate.map_or(*x, |(src, _, _)| src))?;
+                        if *kind == IntBin::Mul {
+                            if let Some((_, _, k)) = immediate {
+                                a.imul64_rri(d, src, k as i32);
+                            } else {
+                                let rhs = g(*y)?;
+                                if d == rhs {
+                                    a.imul64_rr(d, src);
+                                } else {
+                                    move_int(&mut a, d, src, true);
+                                    a.imul64_rr(d, rhs);
+                                }
+                            }
+                        } else {
+                            let (opcode, ext) = match kind {
+                                IntBin::And => (0x21, 4),
+                                IntBin::Or => (0x09, 1),
+                                IntBin::Xor => (0x31, 6),
+                                IntBin::Add => (0x01, 0),
+                                IntBin::Sub => (0x29, 5),
+                                _ => unreachable!(),
+                            };
+                            if let Some((_, _, k)) = immediate {
+                                move_int(&mut a, d, src, wide);
+                                if wide { a.alu64_ri(ext, d, k as i32); } else { a.alu32_ri(ext, d, k as i32); }
+                            } else {
+                                let rhs = g(*y)?;
+                                let rhs = if d != rhs {
+                                    move_int(&mut a, d, src, wide);
+                                    rhs
+                                } else if *kind == IntBin::Sub {
+                                    move_int(&mut a, R::Rax, rhs, wide);
+                                    move_int(&mut a, d, src, wide);
+                                    R::Rax
+                                } else {
+                                    src
+                                };
+                                if wide { a.alu64_rr(opcode, d, rhs); } else { a.alu32_rr(opcode, d, rhs); }
+                            }
+                        }
+                    }
+                }
+            }
             Op::I32ToNum(x) => {
                 if let Home::F(d) = dst {
                     let source = g(*x)?;
@@ -2869,6 +3091,51 @@ fn binop(a: &mut Asm, opc: u8, d: X, x: X, y: X) {
 }
 
 /// Loads the payload of the TValue at [base + disp] into `h` as `ty`.
+fn int_shift_ext(kind: IntBin) -> Option<u8> {
+    Some(match kind {
+        IntBin::Shl => 4,
+        IntBin::Shr => 5,
+        IntBin::Sar => 7,
+        IntBin::Rol => 0,
+        IntBin::Ror => 1,
+        _ => return None,
+    })
+}
+
+/// The operand encoded in the instruction, if any. Use the same choice
+/// during allocation and emission so that constants need no home.
+fn int_bin_immediate(t: &Trace, kind: IntBin, lhs: Ref, rhs: Ref) -> Option<(Ref, Ref, i64)> {
+    let value = |r| match t.inst(r).op {
+        Op::KI32(k) => Some(k as i64),
+        Op::KInt(k) => Some(k),
+        _ => None,
+    };
+    if int_shift_ext(kind).is_some() {
+        return Some((lhs, rhs, value(rhs)?));
+    }
+    if matches!(kind, IntBin::Min | IntBin::Max) {
+        return None;
+    }
+    let fits = |r| value(r).filter(|&k| i32::try_from(k).is_ok());
+    if let Some(k) = fits(rhs) {
+        Some((lhs, rhs, k))
+    } else if kind != IntBin::Sub {
+        Some((rhs, lhs, fits(lhs)?))
+    } else {
+        None
+    }
+}
+
+fn move_int(a: &mut Asm, dst: R, src: R, wide: bool) {
+    if dst != src {
+        if wide {
+            a.mov_rr(dst, src);
+        } else {
+            a.mov_rr32(dst, src);
+        }
+    }
+}
+
 fn load_value(a: &mut Asm, h: Home, ty: IrType, base: R, disp: i32) -> Result<(), String> {
     match (h, ty) {
         (Home::None, _) => {}

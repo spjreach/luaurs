@@ -44,6 +44,32 @@ pub enum Cmp {
     ULt,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IntBin {
+    And, Or, Xor, Shl, Shr, Sar, Rol, Ror, Add, Sub, Mul, Min, Max,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IntUnary {
+    Not, Neg, Swap, Nonzero,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BufferElem {
+    U8, I8, U16, I16, U32, I32, F32, F64, Integer,
+}
+
+impl BufferElem {
+    pub fn size(self) -> i32 {
+        match self {
+            Self::U8 | Self::I8 => 1,
+            Self::U16 | Self::I16 => 2,
+            Self::U32 | Self::I32 | Self::F32 => 4,
+            Self::F64 | Self::Integer => 8,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     // ---- constants (interned; `ty` gives the type) ----------------------
@@ -56,6 +82,17 @@ pub enum Op {
     KPtr(usize),
     /// a 32-bit machine integer constant
     KI32(i32),
+    /// The low 32 bits of the VM's truncating double-to-i64 conversion.
+    NumToBits(Ref),
+    BitsToNum(Ref),
+    IntUnary(IntUnary, Ref),
+    IntBin(IntBin, Ref, Ref),
+    IntFromNum { value: Ref, snap: SnapId },
+    IntCompare { a: Ref, b: Ref, unsigned: bool, equal: bool },
+    IntDiv { a: Ref, b: Ref, signed: bool, rem: bool, snap: SnapId },
+    BufferAddr { buf: Ref, offset: Ref, elem: BufferElem, snap: SnapId },
+    BufferLoad { addr: Ref, elem: BufferElem },
+    BufferStore { addr: Ref, elem: BufferElem, value: Ref },
 
     // ---- the VM stack -------------------------------------------------
     /// load stack slot `slot` (relative to the trace's base) as `ty`;
@@ -403,6 +440,12 @@ impl Inst {
         match &self.op {
             KNil | KBool(_) | KNum(_) | KInt(_) | KPtr(_) | KI32(_) | KI64(_) | SLoad { .. } | Loop | Nop => vec![],
             Guard { a, b, .. } => vec![*a, *b],
+            NumToBits(a) | BitsToNum(a) | IntUnary(_, a) => vec![*a],
+            IntFromNum { value, .. } => vec![*value],
+            IntBin(_, a, b) | IntCompare { a, b, .. } | IntDiv { a, b, .. } => vec![*a, *b],
+            BufferAddr { buf, offset, .. } => vec![*buf, *offset],
+            BufferLoad { addr, .. } => vec![*addr],
+            BufferStore { addr, value, .. } => vec![*addr, *value],
             NumToI64 { a, .. } => vec![*a],
             I32ToI64(a) | NegI64(a) | ModI64K(a, _) | I64ToNum(a, _) => vec![*a],
             AddI64(a, b) | SubI64(a, b) | MulI64(a, b) => vec![*a, *b],
@@ -460,7 +503,7 @@ impl Inst {
         use Op::*;
         match &self.op {
             SLoad { guarded: true, snap, .. } => Some(*snap),
-            Guard { snap, .. } | NumToI64 { snap, .. } | GuardTruthy { snap, .. } | GuardSame { snap, .. } | GuardDiff { snap, .. } | NumToI32 { snap, .. } | XLoad { snap, .. } | GuardPlainTable { snap, .. } | GuardFlag { snap, .. } | ULoad { snap, .. } | GuardProto { snap, .. } | HRef { snap, .. } | GuardUvSlot { snap, .. } | Builtin { snap, .. } | TMeta { snap, .. } | HMiss { snap, .. } | GuardCFunc { snap, .. } | TSet { snap, .. } | CCall { snap, .. } | SReload { snap, .. } | Concat { snap, .. } | UStore { snap, .. } | GuardVecEq { snap, .. } | VargLoad { snap, .. } | CloseUpvals { snap, .. } | CallC { snap, .. } | UPtr { snap, .. } | GuardTop { snap, .. } | PopFrame { snap, .. } | StrByte { snap, .. } | HNext { snap, .. } | NodeKey { snap, .. } => {
+            IntFromNum { snap, .. } | IntDiv { snap, .. } | BufferAddr { snap, .. } | Guard { snap, .. } | NumToI64 { snap, .. } | GuardTruthy { snap, .. } | GuardSame { snap, .. } | GuardDiff { snap, .. } | NumToI32 { snap, .. } | XLoad { snap, .. } | GuardPlainTable { snap, .. } | GuardFlag { snap, .. } | ULoad { snap, .. } | GuardProto { snap, .. } | HRef { snap, .. } | GuardUvSlot { snap, .. } | Builtin { snap, .. } | TMeta { snap, .. } | HMiss { snap, .. } | GuardCFunc { snap, .. } | TSet { snap, .. } | CCall { snap, .. } | SReload { snap, .. } | Concat { snap, .. } | UStore { snap, .. } | GuardVecEq { snap, .. } | VargLoad { snap, .. } | CloseUpvals { snap, .. } | CallC { snap, .. } | UPtr { snap, .. } | GuardTop { snap, .. } | PopFrame { snap, .. } | StrByte { snap, .. } | HNext { snap, .. } | NodeKey { snap, .. } => {
                 Some(*snap)
             }
             _ => None,
@@ -476,6 +519,7 @@ impl Inst {
             KNil | KBool(_) | KNum(_) | KInt(_) | KPtr(_) | KI32(_) | Add(..) | Sub(..) | Mul(..) | Div(..) | Mod(..)
                 | Pow(..) | IDiv(..) | Neg(_) | Math1(..) | I32ToNum(_) | AddI32(..) | AndI32(..) | ARef { .. } | ABase(_) | TruncI32(_) | FrameFunc | ClEnv { .. } | HSlot { .. } | Not(_) | LudToI32(_) | I32ToLud(_)
                 | VArith { .. } | VNeg(_) | VGet { .. } | VMake { .. } | Select { .. } | HNode { .. }
+                | NumToBits(_) | BitsToNum(_) | IntUnary(..) | IntBin(..) | IntCompare { .. }
                 | KI64(_) | I32ToI64(_) | AddI64(..) | SubI64(..) | MulI64(..) | NegI64(_) | ModI64K(..) | I64ToNum(..)
         )
     }
