@@ -180,7 +180,7 @@ luaurs wins 164 of 217 (2026-12-06, clean run). The gaps are round-4 tasks below
 
 - [x] [Claude] **JITs on Linux x64** (2026-12-08): the generated code already used the SysV convention everywhere; what changed is the code memory (`mmap`) and its unwind data (a DWARF CIE/FDE given to `__register_frame`, the libgcc form; LLVM libunwind gets the FDE), the fast error path (`luau_rt_try`/`luau_rt_longjmp` in ELF assembly) and the `cfg` gates. `tools/big_nobench.sh` runs its trace matrix without PowerShell. Linux suite: matrix 696/696, sweeps 59x5, jitdiff all modes, cargo test (fuzz skipped: no C++ Luau build there). Speeds close to Windows (mandel: interpreter 56 ms, method JIT 37, traced 1.9). Reviewed by Codex (read-only).
 - [ ] [you] macOS x64 and arm64: no hardware here to test them.
-- [ ] [you] Luau's type checker, linter and autocomplete (not ported). This is Luau's `Analysis` library, larger than everything ported so far together: a separate project, not part of round 4 unless you decide otherwise.
+- [x] [you] Luau's type checker, linter and autocomplete: **decided 2026-12-13, not porting.** It doesn't change how code runs or its speed (types are ignored at run time, as in C++ Luau), and Luau's `Analysis` library is larger than everything ported so far. Use the official `luau-analyze` / luau-lsp, which read luaurs code (same syntax); only the luaurs-only extensions (`match`, `enum`, `async`, `?`, ...) are unknown to them.
 - [x] JIT profiling tools in-tree: `tools/winprof.py`, `LUAU_TRACE_TIME` / `LUAU_TRACE_ADDR`, documented in `tools/README.md` (round 3).
 - [ ] [you] Publish the crates on crates.io (the package repo is `Downloads/luaurs`): needs your crates.io account.
 
