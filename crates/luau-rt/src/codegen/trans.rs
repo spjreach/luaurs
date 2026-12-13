@@ -114,6 +114,9 @@ fn linear(op: u8) -> bool {
         O::Add, O::Sub, O::Mul, O::Div, O::Mod, O::Pow, O::AddK, O::SubK, O::MulK, O::DivK, O::ModK, O::PowK, O::And, O::Or, O::AndK,
         O::OrK, O::Concat, O::Not, O::Minus, O::Length, O::NewTable, O::DupTable, O::SetList, O::GetVarargs,
         O::PrepVarargs, O::LoadKx, O::Capture, O::SubRk, O::DivRk, O::IDiv, O::IDivK, O::Coverage,
+        // (their step runs the CAPTUREs after them too and returns past
+        // those, which translate to nothing)
+        O::NewClosure, O::DupClosure,
     ];
     L.iter().any(|&o| o as u8 == op)
 }
@@ -3660,6 +3663,8 @@ unsafe fn translate_pass(
         let mut done = true;
 
         if is(O::Nop) {
+        } else if is(O::Capture) {
+            // (done by the NEWCLOSURE / DUPCLOSURE step before it)
         } else if is(O::LoadNil) {
             tr.st.kill(ra);
             tr.a.store64_i(R::R13, reg(ra as i32) + TAGWORD, 0);
