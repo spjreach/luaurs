@@ -104,7 +104,7 @@ The registry includes Luau feature flags, JIT tuning and diagnostics, and GC pac
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
 - [x] README: method-JIT table and count refreshed (164 of 217).
-- [ ] [you] Release v0.3.0 when round 4 is done (Claude prepares the notes).
+- [x] **v0.3.0 released** (2026-12-13): https://github.com/spjreach/luaurs/releases/tag/v0.3.0.
 
 ## 2. Tracing JIT (`LUAU_TRACE=1`) against LuaJIT
 
