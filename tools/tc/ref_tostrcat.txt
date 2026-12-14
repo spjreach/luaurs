@@ -1,0 +1,228 @@
+false	./tools/tc/tostrcat.lua:36: attempt to concatenate string with table
+false	./tools/tc/tostrcat.lua:37: attempt to concatenate string with nil
+v=0 a0:3|2.5 00 0 string
+v=-0 a-0:3|2.5 -0-0 -0 string
+v=1 a1:3|2.5 11 1 string
+v=-1 a-1:3|2.5 -1-1 -1 string
+v=1.5 a1.5:3|2.5 1.51.5 1.5 string
+v=-2.25 a-2.25:3|2.5 -2.25-2.25 -2.25 string
+v=1000000000000000 a1000000000000000:3|2.5 10000000000000001000000000000000 1000000000000000 string
+v=9007199254740992 a9007199254740992:3|2.5 90071992547409929007199254740992 9007199254740992 string
+v=9007199254740994 a9007199254740994:3|2.5 90071992547409949007199254740994 9007199254740994 string
+v=9223372036854776000 a9223372036854776000:3|2.5 92233720368547760009223372036854776000 9223372036854776000 string
+v=-9223372036854776000 a-9223372036854776000:3|2.5 -9223372036854776000-9223372036854776000 -9223372036854776000 string
+v=1e+300 a1e+300:3|2.5 1e+3001e+300 1e+300 string
+v=1e-300 a1e-300:3|2.5 1e-3001e-300 1e-300 string
+v=0.1 a0.1:3|2.5 0.10.1 0.1 string
+v=0.3333333333333333 a0.3333333333333333:3|2.5 0.33333333333333330.3333333333333333 0.3333333333333333 string
+v=inf ainf:3|2.5 infinf inf string
+v=-inf a-inf:3|2.5 -inf-inf -inf string
+v=nan anan:3|2.5 nannan nan string
+v=123456789012 a123456789012:3|2.5 123456789012123456789012 123456789012 string
+v=5e-324 a5e-324:3|2.5 5e-3245e-324 5e-324 string
+Luau_-293
+Luau_-286
+Luau_-279
+Luau_-272
+Luau_-265
+Luau_-258
+Luau_-251
+Luau_-244
+Luau_-237
+Luau_-230
+Luau_-223
+Luau_-216
+Luau_-209
+Luau_-202
+Luau_-195
+Luau_-188
+Luau_-181
+Luau_-174
+Luau_-167
+Luau_-160
+Luau_-153
+Luau_-146
+Luau_-139
+Luau_-132
+Luau_-125
+Luau_-118
+Luau_-111
+Luau_-104
+Luau_-97
+Luau_-90
+Luau_-83
+Luau_-76
+Luau_-69
+Luau_-62
+Luau_-55
+Luau_-48
+Luau_-41
+Luau_-34
+Luau_-27
+Luau_-20
+Luau_-13
+Luau_-6
+Luau_1
+Luau_8
+Luau_15
+Luau_22
+Luau_29
+Luau_36
+Luau_43
+Luau_50
+Luau_57
+Luau_64
+Luau_71
+Luau_78
+Luau_85
+Luau_92
+Luau_99
+Luau_106
+Luau_113
+Luau_120
+Luau_127
+Luau_134
+Luau_141
+Luau_148
+Luau_155
+Luau_162
+Luau_169
+Luau_176
+Luau_183
+Luau_190
+Luau_197
+Luau_204
+Luau_211
+Luau_218
+Luau_225
+Luau_232
+Luau_239
+Luau_246
+Luau_253
+Luau_260
+Luau_267
+Luau_274
+Luau_281
+Luau_288
+Luau_295
+Luau_302
+Luau_309
+Luau_316
+Luau_323
+Luau_330
+Luau_337
+Luau_344
+Luau_351
+Luau_358
+Luau_365
+Luau_372
+Luau_379
+Luau_386
+Luau_393
+Luau_400
+Luau_407
+Luau_414
+Luau_421
+Luau_428
+Luau_435
+Luau_442
+Luau_449
+Luau_456
+Luau_463
+Luau_470
+Luau_477
+Luau_484
+Luau_491
+Luau_498
+Luau_505
+Luau_512
+Luau_519
+Luau_526
+Luau_533
+Luau_540
+Luau_547
+Luau_554
+Luau_561
+Luau_568
+Luau_575
+Luau_582
+Luau_589
+Luau_596
+Luau_603
+Luau_610
+Luau_617
+Luau_624
+Luau_631
+Luau_638
+Luau_645
+Luau_652
+Luau_659
+Luau_666
+Luau_673
+Luau_680
+Luau_687
+Luau_694
+Luau_701
+Luau_708
+Luau_715
+Luau_722
+Luau_729
+Luau_736
+Luau_743
+Luau_750
+Luau_757
+Luau_764
+Luau_771
+Luau_778
+Luau_785
+Luau_792
+Luau_799
+Luau_806
+Luau_813
+Luau_820
+Luau_827
+Luau_834
+Luau_841
+Luau_848
+Luau_855
+Luau_862
+Luau_869
+Luau_876
+Luau_883
+Luau_890
+Luau_897
+Luau_904
+Luau_911
+Luau_918
+Luau_925
+Luau_932
+Luau_939
+Luau_946
+Luau_953
+Luau_960
+Luau_967
+Luau_974
+Luau_981
+Luau_988
+Luau_995
+Luau_1002
+Luau_1009
+Luau_1016
+Luau_1023
+Luau_1030
+Luau_1037
+Luau_1044
+Luau_1051
+Luau_1058
+Luau_1065
+Luau_1072
+Luau_1079
+Luau_1086
+Luau_1093
+Luau_1100
+xOBJniltruestr
+CC(string,table)
+CC(table,string)
+p42
+i42
+51676

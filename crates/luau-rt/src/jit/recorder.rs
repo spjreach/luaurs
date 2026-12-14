@@ -2006,7 +2006,7 @@ impl Recorder {
     unsafe fn record_builtin(&mut self, pc: u32, insn: u32, aux: u32, base: StkId) -> R<()> {
         use luau_common::bytecode::BuiltinFunction as B;
         let op = op_of(insn);
-        let bfid = a_of(insn) as u8;
+        let mut bfid = a_of(insn) as u8;
         // (these have no Builtin instruction: recorded as calls of their
         // functions)
         let as_call = [B::Rawset, B::TableUnpack, B::TableClear].iter().any(|&b| b as u8 == bfid);
@@ -2068,6 +2068,18 @@ impl Recorder {
             args[1] = self.read((aux & 0xff) as usize, base)?;
             args[2] = self.read(((aux >> 8) & 0xff) as usize, base)?;
             nargs = 3;
+        }
+        if bfid == crate::lbuiltins::LBF_TOSTRING_CONCAT {
+            // tostring feeding a concatenation (lvmload
+            // fuse_tostring_concat): a number is passed through as itself;
+            // anything else is an ordinary tostring
+            if nargs == 1 && nres == 1 && self.b.trace.ty(args[0]) == IrType::Number {
+                self.guard_safeenv(clr);
+                self.b.set_slot(ra, args[0]);
+                self.pending = Some((Some(args[0]), self.b.off + ra, call_at as u32 + 1, false));
+                return Ok(());
+            }
+            bfid = B::Tostring as u8;
         }
         if bfid == B::Vector as u8
             && (nres == 1 || (nres <= 0 && !fflags::TRACE_KEEPBUILTINS.get()))

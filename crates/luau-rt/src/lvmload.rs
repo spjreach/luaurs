@@ -379,6 +379,8 @@ unsafe fn loadsafe(L: *mut lua_State, chunkname: &[u8], data: &[u8], env: i32) -
             }
         }
 
+        fuse_tostring_concat(p);
+
         let sizep = r.varint() as usize;
         (*p).p = luaM_newarray(L, sizep, m);
         (*p).sizep = sizep as i32;
@@ -482,4 +484,111 @@ pub unsafe fn luau_load(L: *mut lua_State, chunkname: &[u8], data: &[u8], env: i
         return 1;
     }
     result
+}
+
+/// Marks each `tostring(x)` whose result only feeds the `..` right after it
+/// (`"id " .. tostring(n)`): its FASTCALL1 gets the private builtin
+/// `LBF_TOSTRING_CONCAT`, which passes a number through for the
+/// concatenation to format. That saves a string that would be made,
+/// interned and freed per use. The code in memory changes, but not the
+/// compiled bytecode (`tools/bccheck.sh` checks the compiler).
+///
+/// Only exact runs are matched. A CONCAT's operand registers, last to
+/// first, must each be set by one of:
+/// - `LOADK r "string"`;
+/// - `FASTCALL1 tostring X; MOVE r+1 X; GETIMPORT r; CALL r 1 1` (a local);
+/// - `LOADK/LOADN r+1 k; FASTCALL1 tostring r+1; GETIMPORT r; CALL r 1 1`.
+///
+/// So every operand is a string or a number (`tostring` always returns a
+/// string): no `__concat` runs, and an error can't name the operand. The
+/// registers are the concatenation's temporaries, dead after it. No jump
+/// from elsewhere may land inside the run.
+unsafe fn fuse_tostring_concat(p: *mut Proto) {
+    use luau_common::bytecode::{get_op_length, insn, BuiltinFunction as B, Opcode as Op};
+    let n = (*p).sizecode as usize;
+    if n == 0 {
+        return;
+    }
+    let code = std::slice::from_raw_parts_mut((*p).code, n);
+    let mut start = vec![false; n];
+    let mut target = vec![false; n + 1];
+    let mut any = false;
+    let mut pc = 0;
+    while pc < n {
+        let Ok(op) = Op::try_from(insn::op(code[pc]) as u8) else { return };
+        start[pc] = true;
+        any |= op == Op::Concat;
+        let i = code[pc];
+        let t = match op {
+            Op::Jump | Op::JumpIf | Op::JumpIfNot | Op::JumpIfEq | Op::JumpIfLe | Op::JumpIfLt | Op::JumpIfNotEq | Op::JumpIfNotLe
+            | Op::JumpIfNotLt | Op::ForNPrep | Op::ForNLoop | Op::ForGPrep | Op::ForGLoop | Op::ForGPrepInext | Op::ForGPrepNext
+            | Op::JumpBack | Op::JumpXEqKNil | Op::JumpXEqKB | Op::JumpXEqKN | Op::JumpXEqKS | Op::CmpProto => {
+                pc as i64 + insn::d(i) as i64 + 1
+            }
+            Op::FastCall | Op::FastCall1 | Op::FastCall2 | Op::FastCall2K | Op::FastCall3 | Op::FastPCall | Op::FinConstruct => {
+                pc as i64 + insn::c(i) as i64 + 2
+            }
+            Op::LoadB if insn::c(i) != 0 => pc as i64 + insn::c(i) as i64 + 1,
+            Op::JumpX => pc as i64 + insn::e(i) as i64 + 1,
+            _ => -1,
+        };
+        if (0..=n as i64).contains(&t) {
+            target[t as usize] = true;
+        }
+        pc += get_op_length(op) as usize;
+    }
+    if !any {
+        return;
+    }
+    let at = |i: isize, op: Op| i >= 0 && start[i as usize] && insn::op(code[i as usize]) == op as u32;
+    let w = |i: isize| code[i as usize];
+    let tostr = B::Tostring as u32;
+    let mut marks: Vec<usize> = Vec::new();
+    for ci in 0..n {
+        if !at(ci as isize, Op::Concat) {
+            continue;
+        }
+        let (b, c) = (insn::b(code[ci]), insn::c(code[ci]));
+        let mut e = ci as isize - 1;
+        let mut r = c;
+        let mut fused: Vec<usize> = Vec::new();
+        let mut ends: Vec<usize> = Vec::new();
+        let ok = loop {
+            if at(e, Op::LoadK) && insn::a(w(e)) == r && ttisstring((*p).k.add(insn::d(w(e)) as usize)) {
+                e -= 1;
+            } else if at(e, Op::Call) && insn::a(w(e)) == r && insn::b(w(e)) == 2 && insn::c(w(e)) == 2 && at(e - 2, Op::GetImport) && insn::a(w(e - 2)) == r {
+                if at(e - 3, Op::Move) && insn::a(w(e - 3)) == r + 1 && insn::b(w(e - 3)) < b
+                    && at(e - 4, Op::FastCall1) && insn::a(w(e - 4)) == tostr && insn::b(w(e - 4)) == insn::b(w(e - 3)) && insn::c(w(e - 4)) == 3
+                {
+                    fused.push((e - 4) as usize);
+                } else if at(e - 3, Op::FastCall1) && insn::a(w(e - 3)) == tostr && insn::b(w(e - 3)) == r + 1 && insn::c(w(e - 3)) == 2
+                    && (at(e - 4, Op::LoadK) || at(e - 4, Op::LoadN)) && insn::a(w(e - 4)) == r + 1
+                {
+                    fused.push((e - 3) as usize);
+                } else {
+                    break false;
+                }
+                ends.push((e + 1) as usize);
+                e -= 5;
+            } else {
+                break false;
+            }
+            if r == b {
+                break true;
+            }
+            r -= 1;
+        };
+        if !ok || fused.is_empty() {
+            continue;
+        }
+        // (the run's first instruction may be a jump target: a loop head)
+        let first = (e + 1) as usize;
+        if (first + 1..=ci).any(|i| target[i] && !ends.contains(&i)) {
+            continue;
+        }
+        marks.extend(fused);
+    }
+    for f in marks {
+        code[f] = (code[f] & !0xff00) | ((crate::lbuiltins::LBF_TOSTRING_CONCAT as u32) << 8);
+    }
 }

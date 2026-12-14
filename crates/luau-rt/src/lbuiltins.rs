@@ -1228,6 +1228,23 @@ unsafe fn luauF_tableclear(_L: *mut lua_State, _res: StkId, arg0: *mut TValue, n
     -1
 }
 
+/// Private builtin id (no compiler emits it): a `tostring` whose result
+/// only feeds a concatenation, set at load time (`lvmload::fuse_tostring_concat`).
+pub const LBF_TOSTRING_CONCAT: u8 = 255;
+
+/// `tostring(x)` feeding a `..` whose other operands are strings or other
+/// `tostring` results: a number is passed through, and the concatenation
+/// formats it into its buffer with the same `luai_num2buf`, so no string
+/// is made and interned for it. (Only strings and numbers reach that
+/// concatenation: no `__concat` can see the difference.)
+unsafe fn luauF_tostringconcat(L: *mut lua_State, res: StkId, arg0: *mut TValue, nresults: i32, args: StkId, nparams: i32) -> i32 {
+    if nparams >= 1 && nresults <= 1 && (*arg0).tt == LUA_TNUMBER {
+        setobj(res, arg0);
+        return 1;
+    }
+    luauF_tostring(L, res, arg0, nresults, args, nparams)
+}
+
 unsafe fn luauF_missing(_L: *mut lua_State, _res: StkId, _arg0: *mut TValue, _nresults: i32, _args: StkId, _nparams: i32) -> i32 {
     -1
 }
@@ -1384,6 +1401,7 @@ pub static luauF_table: [luau_FastFunction; 256] = {
         t[i] = list[i];
         i += 1;
     }
+    t[LBF_TOSTRING_CONCAT as usize] = luauF_tostringconcat;
     t
 };
 

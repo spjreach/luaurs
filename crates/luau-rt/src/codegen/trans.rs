@@ -1939,6 +1939,22 @@ impl<'f> Tr<'f> {
         // tostring of a value whose type is known: a string is itself, nil is
         // the interned "nil", and with the result unused (and no object
         // whose __tostring could run) nothing needs to happen at all
+        // tostring of a number feeding a concatenation (lvmload
+        // fuse_tostring_concat): the number itself, a register move
+        if bfid == crate::lbuiltins::LBF_TOSTRING_CONCAT as u32 && args.len() == 1 && value_result {
+            if let Opnd::Reg(r) = args[0] {
+                if self.st.tag[r] == TNUM {
+                    self.ensure_safeenv(true);
+                    if !self.result_dead && dst != r {
+                        let xs = self.st.num_x(&mut self.a, r);
+                        let xd = self.st.def_num(&mut self.a, dst);
+                        self.a.movapd(xd, xs);
+                        self.st.vid[dst] = self.st.vid[r];
+                    }
+                    return true;
+                }
+            }
+        }
         if is(B::Tostring) && args.len() == 1 && value_result && !dbg_off(131072) {
             if let Opnd::Reg(r) = args[0] {
                 let t = self.st.tag[r];
