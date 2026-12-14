@@ -1,6 +1,13 @@
 # luaurs: what's left
 
-The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with behaviour identical to C++ Luau, then ship it.
+The goal: be **faster than both C++ Luau and LuaJIT everywhere**, with results identical to C++ Luau, then ship it.
+
+**Identical results, not an identical implementation** (owner decision, 2026-12-13). What a script computes must match C++: output, errors and messages, bytecode, and library semantics. *How* we get there doesn't have to match. Matching C++'s speed is not the target; beating it is. Where an area runs only at C++ speed (strings today), it counts as open work, not as done. So, wherever it makes us faster:
+
+- Data structures, algorithms and memory layout may differ from C++: the string table, the allocator, table internals, GC design.
+- Things a script can only see as numbers may differ: GC pacing, heap size, `collectgarbage("count")`, the shrink and grow thresholds, and when collections happen.
+- C++'s design is the baseline to beat, not the spec. "C++ does it this way" is no reason to keep something slow.
+- Still identical: the results above, plus anything a test or the bytecode check compares.
 
 Last updated 2026-12-12. Round 5: sol works from `prompt-for-sol-5.md` (FFlags docs, exit stubs, pcall paths, air/pcmmix, binary-trees first run, `task.all`/`race`); Claude does the section-9 syntax and the optimizer. Round 4 (below) is meant to close everything that is left; items marked **[you]** are decisions for the project owner.
 
