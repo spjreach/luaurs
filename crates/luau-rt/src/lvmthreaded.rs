@@ -11468,7 +11468,7 @@ unsafe extern "sysv64-unwind" fn h_OP_FOR_N_PREP(L: *mut lua_State, mut pc: *con
 unsafe extern "sysv64-unwind" fn h_OP_FOR_N_LOOP(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {
     macro_rules! slow { () => { become s_OP_FOR_N_LOOP(L, pc, base, k) }; }
     macro_rules! next { ($n:expr) => { become dispatch(L, pc.add($n), base, k) }; }
-    macro_rules! jump { ($n:expr) => { become dispatch(L, pc.offset($n as isize), base, k) }; }
+    macro_rules! jump { ($n:expr) => { become dispatch_loop(L, pc.offset($n as isize), base, k) }; }
     let insn = *pc;
     let x: u8 = OP_FOR_N_LOOP;
 // (with tracing on, the full handler: it has the tracing JIT's hook)
@@ -11657,7 +11657,7 @@ unsafe extern "sysv64-unwind" fn s_OP_FOR_N_LOOP(L: *mut lua_State, mut pc: *con
                     std::hint::cold_path();
                 }
     }
-    become dispatch(L, pc, base, k);
+    become dispatch_loop(L, pc, base, k);
 }
 
 #[allow(unused_mut, unused_variables, unused_macros, unused_assignments, unreachable_code, non_snake_case)]
@@ -11858,7 +11858,7 @@ unsafe extern "sysv64-unwind" fn h_OP_FOR_G_PREP(L: *mut lua_State, mut pc: *con
 unsafe extern "sysv64-unwind" fn h_OP_FOR_G_LOOP(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {
     macro_rules! slow { () => { become s_OP_FOR_G_LOOP(L, pc, base, k) }; }
     macro_rules! next { ($n:expr) => { become dispatch(L, pc.add($n), base, k) }; }
-    macro_rules! jump { ($n:expr) => { become dispatch(L, pc.offset($n as isize), base, k) }; }
+    macro_rules! jump { ($n:expr) => { become dispatch_loop(L, pc.offset($n as isize), base, k) }; }
     let insn = *pc;
     let x: u8 = OP_FOR_G_LOOP;
 // pairs/ipairs/generalized iteration over a table (array and hash part);
@@ -12120,7 +12120,7 @@ unsafe extern "sysv64-unwind" fn s_OP_FOR_G_LOOP(L: *mut lua_State, mut pc: *con
                     pc = pc.offset(if ttisnil(ra.add(3)) { 1 } else { id(insn) });
                 }
     }
-    become dispatch(L, pc, base, k);
+    become dispatch_loop(L, pc, base, k);
 }
 
 #[allow(unused_mut, unused_variables, unused_macros, unused_assignments, unreachable_code, non_snake_case)]
@@ -13166,7 +13166,7 @@ unsafe extern "sysv64-unwind" fn s_OP_PREP_VARARGS(L: *mut lua_State, mut pc: *c
 unsafe extern "sysv64-unwind" fn h_OP_JUMP_BACK(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {
     macro_rules! slow { () => { become s_OP_JUMP_BACK(L, pc, base, k) }; }
     macro_rules! next { ($n:expr) => { become dispatch(L, pc.add($n), base, k) }; }
-    macro_rules! jump { ($n:expr) => { become dispatch(L, pc.offset($n as isize), base, k) }; }
+    macro_rules! jump { ($n:expr) => { become dispatch_loop(L, pc.offset($n as isize), base, k) }; }
     let insn = *pc;
     let x: u8 = OP_JUMP_BACK;
 // (with tracing on, the full handler: it has the tracing JIT's hook)
@@ -13332,7 +13332,7 @@ unsafe extern "sysv64-unwind" fn s_OP_JUMP_BACK(L: *mut lua_State, mut pc: *cons
                 pc = pc.add(1).offset(id(insn));
                 trace_backedge!();
     }
-    become dispatch(L, pc, base, k);
+    become dispatch_loop(L, pc, base, k);
 }
 
 #[allow(unused_mut, unused_variables, unused_macros, unused_assignments, unreachable_code, non_snake_case)]

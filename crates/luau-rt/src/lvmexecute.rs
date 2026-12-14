@@ -2337,6 +2337,24 @@ pub(crate) unsafe extern "sysv64-unwind" fn native_return(L: *mut lua_State, pc:
     if t != 0 { t } else { NATIVE_INTERP }
 }
 
+/// Dispatch after a loop instruction the interpreter ran (on-stack
+/// replacement): enters native code when the frame's function has it. A
+/// function whose native code left for the interpreter mid-loop (a bail
+/// that recompiles it for the types seen, an instruction only the
+/// interpreter runs) goes back to native code at the next iteration
+/// instead of interpreting the rest of the call. Loop instructions and
+/// their targets are entry points of native code (loads of carried
+/// registers included); `native_enter` falls back to the interpreter
+/// where there is none.
+#[inline(always)]
+unsafe extern "sysv64-unwind" fn dispatch_loop(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {
+    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+    if !(*(*(*L).ci).p).execdata.is_null() {
+        become native_enter(L, pc, base, k);
+    }
+    become dispatch(L, pc, base, k)
+}
+
 /// Dispatch after a call-frame switch: enters native code when the frame's
 /// function has it.
 #[inline(always)]

@@ -55,6 +55,9 @@ while i < len(body):
 
 DISPATCH = "become dispatch(L, pc, base, k);"
 FRAME_DISPATCH = "become dispatch_frame(L, pc, base, k);"
+# loop instructions: back into native code when the function has it (OSR)
+LOOP_OPS = ("OP_FOR_N_LOOP", "OP_FOR_G_LOOP", "OP_JUMP_BACK")
+LOOP_DISPATCH = "become dispatch_loop(L, pc, base, k);"
 
 
 LOOP_HEAD = re.compile(r"(^|[^\w])(while|for|loop)\b")
@@ -156,7 +159,7 @@ for arm in arms:
             out.append(f"unsafe extern \"sysv64-unwind\" fn {name}(L: *mut lua_State, pc: *const Instruction, base: StkId, k: *mut TValue) {{")
             out.append(f"    macro_rules! slow {{ () => {{ become {slow_name}(L, pc, base, k) }}; }}")
             out.append("    macro_rules! next { ($n:expr) => { become dispatch(L, pc.add($n), base, k) }; }")
-            out.append("    macro_rules! jump { ($n:expr) => { become dispatch(L, pc.offset($n as isize), base, k) }; }")
+            out.append("    macro_rules! jump { ($n:expr) => { become " + ("dispatch_loop" if op in LOOP_OPS else "dispatch") + "(L, pc.offset($n as isize), base, k) }; }")
             out.append("    let insn = *pc;")
             out.append(f"    let x: u8 = {opval};")
             out.append(FAST[op])
@@ -176,7 +179,7 @@ for arm in arms:
         out.append("    {")
         out.append(arm_text)
         out.append("    }")
-        out.append("    " + (FRAME_DISPATCH if op in ("OP_CALL", "OP_CALL_FB", "OP_FAST_P_CALL", "OP_RETURN") else DISPATCH))
+        out.append("    " + (FRAME_DISPATCH if op in ("OP_CALL", "OP_CALL_FB", "OP_FAST_P_CALL", "OP_RETURN") else LOOP_DISPATCH if op in LOOP_OPS else DISPATCH))
         out.append("}")
         out.append("")
         if op != "_" and op not in FAST:
