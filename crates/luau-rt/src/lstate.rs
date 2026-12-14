@@ -153,9 +153,17 @@ pub unsafe fn lua_newstate() -> *mut lua_State {
     (*g).ptrenckey[0] = 1;
     (*g).strt.saltmult = 0x9e3779b9;
     (*g).strt.hashshift = 32;
-    (*g).totalbytes = std::mem::size_of::<LG>();
-    (*g).memcatbytes[0] = std::mem::size_of::<LG>();
+    // Charge generation bookkeeping only when this state uses it.
+    let initial_bytes = if (*g).gcgenerational {
+        std::mem::size_of::<LG>()
+    } else {
+        std::mem::offset_of!(LG, g) + std::mem::offset_of!(global_State, gcgenerational)
+    };
+    (*g).totalbytes = initial_bytes;
+    (*g).memcatbytes[0] = initial_bytes;
     (*g).gcstate = GCSpause;
+    (*g).gcgenerational = fflags::LuaursGenerationalGC.get();
+    (*g).gcmajor = (*g).gcgenerational;
     (*g).gcgoal = fflags::GC_GOAL.get() as i32;
     (*g).gcstepmul = LUAI_GCSTEPMUL;
     (*g).gcstepsize = (fflags::GC_STEP_SIZE.get() as i32) << 10;

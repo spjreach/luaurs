@@ -967,6 +967,18 @@ pub struct global_State {
     pub strbuf_cap: usize,
     /// the interned (fixed) string "n" for `table.pack` (null until used)
     pub str_n: *mut TString,
+
+    pub gcgenerational: bool,
+    pub gcmajor: bool,
+    pub gclowyield: u8,
+    pub gcstrings: u32,
+    /// Old pages are the suffix starting at this page in allgcopages.
+    pub gcoldpages: *mut crate::lmem::lua_Page,
+    /// Gray weak tables and threads to revisit even without a write barrier.
+    pub gcrescan: *mut GCObject,
+    pub gcmajorlimit: usize,
+    pub gcsealedbytes: usize,
+    pub gcpreviouslive: usize,
 }
 
 #[repr(C)]

@@ -39,6 +39,8 @@ pub struct lua_Page {
     pub free_list: *mut u8,
     pub free_next: i32,
     pub busy_blocks: i32,
+    /// A promoted page accepts no new objects until the next major cycle.
+    pub sealed: bool,
 }
 
 const PAGE_HEADER: usize = std::mem::size_of::<lua_Page>();
@@ -185,6 +187,7 @@ unsafe fn newpage(L: *mut lua_State, pageset: *mut *mut lua_Page, page_size: usi
     (*page).free_list = ptr::null_mut();
     (*page).free_next = ((block_count - 1) * block_size) as i32;
     (*page).busy_blocks = 0;
+    (*page).sealed = false;
     if !pageset.is_null() {
         (*page).listnext = *pageset;
         if !(*page).listnext.is_null() {
@@ -327,6 +330,15 @@ unsafe fn freeblock(L: *mut lua_State, size_class: usize, block: *mut u8) {
 unsafe fn freegcoblock(L: *mut lua_State, size_class: usize, block: *mut u8, page: *mut lua_Page) {
     let g = (*L).global;
     let freepages = (*g).freegcopages.as_mut_ptr();
+    if (*page).sealed {
+        *(block.add(K_GCO_LINK_OFFSET) as *mut *mut u8) = (*page).free_list;
+        (*page).free_list = block;
+        (*page).busy_blocks -= 1;
+        if (*page).busy_blocks == 0 {
+            freepage(ptr::addr_of_mut!((*g).allgcopages), page);
+        }
+        return;
+    }
     if (*page).free_list.is_null() && (*page).free_next < 0 {
         (*page).next = *freepages.add(size_class);
         if !(*page).next.is_null() {
@@ -339,6 +351,27 @@ unsafe fn freegcoblock(L: *mut lua_State, size_class: usize, block: *mut u8, pag
     (*page).busy_blocks -= 1;
     if (*page).busy_blocks == 0 {
         freeclasspage(freepages, ptr::addr_of_mut!((*g).allgcopages), page, size_class);
+    }
+}
+
+/// Restore the ordinary allocator's free lists before an incremental major.
+pub unsafe fn luaM_unsealpages(g: *mut global_State) {
+    (*g).freegcopages.fill(ptr::null_mut());
+    let mut page = (*g).allgcopages;
+    while !page.is_null() {
+        (*page).sealed = false;
+        (*page).prev = ptr::null_mut();
+        (*page).next = ptr::null_mut();
+        let class = sizeclass((*page).block_size as usize);
+        if class >= 0 && ((*page).free_next >= 0 || !(*page).free_list.is_null()) {
+            let head = &mut (*g).freegcopages[class as usize];
+            (*page).next = *head;
+            if !head.is_null() {
+                (**head).prev = page;
+            }
+            *head = page;
+        }
+        page = (*page).listnext;
     }
 }
 

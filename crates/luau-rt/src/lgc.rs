@@ -38,9 +38,14 @@ const MASKMARKS: u8 = !(bitmask(BLACKBIT) | WHITEBITS);
 const GC_SWEEPPAGESTEPCOST: usize = 16;
 
 #[inline(always)]
+unsafe fn generational(g: *const global_State) -> bool {
+    (*g).gcgenerational && !(*g).gcmajor
+}
+
+#[inline(always)]
 pub unsafe fn keepinvariant(g: *const global_State) -> bool {
     let s = (*g).gcstate;
-    s == GCSpropagate || s == GCSpropagateagain || s == GCSatomic
+    s == GCSpropagate || s == GCSpropagateagain || s == GCSatomic || generational(g)
 }
 #[inline(always)]
 pub unsafe fn iswhite(o: *const GCObject) -> bool {
@@ -467,7 +472,11 @@ unsafe fn propagatemark(g: *mut global_State) -> usize {
             (*g).gray = (*th).gclist;
             let active = (*th).isactive || th == (*(*th).global).mainthread;
             traversestack(g, th);
-            if active {
+            if generational(g) {
+                (*th).gclist = (*g).gcrescan;
+                (*g).gcrescan = o;
+                black2gray(o);
+            } else if active {
                 (*th).gclist = (*g).grayagain;
                 (*g).grayagain = o;
                 black2gray(o);
@@ -664,9 +673,11 @@ unsafe fn markfastpcalls(g: *mut global_State) {
 
 unsafe fn markroot(L: *mut lua_State) {
     let g = (*L).global;
-    (*g).gray = ptr::null_mut();
-    (*g).grayagain = ptr::null_mut();
-    (*g).weak = ptr::null_mut();
+    if !generational(g) {
+        (*g).gray = ptr::null_mut();
+        (*g).grayagain = ptr::null_mut();
+        (*g).weak = ptr::null_mut();
+    }
     markobject(g, (*g).mainthread);
     markobject(g, (*(*g).mainthread).gt);
     markvalue(g, registry(L));
@@ -745,8 +756,8 @@ unsafe fn atomic(L: *mut lua_State) -> usize {
     work
 }
 
-/// `sweepgcopage`: sweeps one GC page; returns the number of blocks visited.
-unsafe fn sweepgcopage(L: *mut lua_State, page: *mut crate::lmem::lua_Page) -> usize {
+/// Returns the number of blocks visited and whether the page survived.
+unsafe fn sweepgcopage<const MINOR: bool>(L: *mut lua_State, page: *mut crate::lmem::lua_Page) -> (usize, bool) {
     let g = (*L).global;
     let (start, end, mut busy, block_size) = crate::lmem::luaM_getpagewalkinfo(page);
     let deadmask = otherwhite(g);
@@ -759,18 +770,27 @@ unsafe fn sweepgcopage(L: *mut lua_State, page: *mut crate::lmem::lua_Page) -> u
             continue;
         }
         if ((*o).marked ^ WHITEBITS) & deadmask != 0 {
-            (*o).marked = ((*o).marked & MASKMARKS) | newwhite;
+            if MINOR {
+                // Fixed objects may be white. The weak and thread lists and
+                // the open upvalue sweep rely on their members staying gray.
+                if iswhite(o) {
+                    white2gray(o);
+                    gray2black(o);
+                }
+            } else {
+                (*o).marked = ((*o).marked & MASKMARKS) | newwhite;
+            }
         } else {
             (*g).freepage = page;
             freeobj(L, o);
             busy -= 1;
             // the last block of the page frees the page itself
             if busy == 0 {
-                return (pos as usize - start as usize) / block_size;
+                return ((pos as usize - start as usize) / block_size, false);
             }
         }
     }
-    (end as usize - start as usize) / block_size
+    ((end as usize - start as usize) / block_size, true)
 }
 
 /// Sweeps pages from the cursor until `limit` is reached; true when done.
@@ -779,11 +799,116 @@ unsafe fn sweepstep(L: *mut lua_State, cost: &mut usize, limit: usize) -> bool {
     while !(*g).sweepgcopage.is_null() && *cost < limit {
         let page = (*g).sweepgcopage;
         let next = crate::lmem::luaM_getnextpage(page);
-        let steps = sweepgcopage(L, page);
+        let (steps, _) = sweepgcopage::<false>(L, page);
         (*g).sweepgcopage = next;
         *cost += steps * GC_SWEEPPAGESTEPCOST;
     }
     (*g).sweepgcopage.is_null()
+}
+
+/// Stop-the-world minor. Between minors all survivors are old. Mutable
+/// black objects use the regular barriers to mark or enqueue young edges.
+/// Threads, weak tables and open upvalues have their own gray lists.
+unsafe fn minor(L: *mut lua_State) -> usize {
+    let g = (*L).global;
+    GC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let rescan = std::mem::replace(&mut (*g).gcrescan, ptr::null_mut());
+    markroot(L);
+    (*g).gcstate = GCSatomic;
+    markobject(g, L);
+    let mut work = propagateall(g);
+    (*g).gray = std::mem::replace(&mut (*g).grayagain, ptr::null_mut());
+    work += propagateall(g);
+    (*g).gray = rescan;
+    work += propagateall(g);
+    work += remarkupvals(g);
+    work += propagateall(g);
+    work += cleartable(L, (*g).weak);
+    let mut weak = std::mem::replace(&mut (*g).weak, ptr::null_mut());
+    while !weak.is_null() {
+        let h = weak as *mut LuaTable;
+        let next = (*h).gclist;
+        (*h).gclist = (*g).gcrescan;
+        (*g).gcrescan = weak;
+        weak = next;
+    }
+    work += clearupvals(L);
+    (*g).currentwhite = otherwhite(g);
+    (*g).gcstate = GCSsweep;
+
+    // New allocations (including from destructor callbacks) get fresh
+    // nursery pages. Only the pages in the snapshot can be promoted.
+    let mut page = (*g).allgcopages;
+    let old = (*g).gcoldpages;
+    let mut first_survivor: *mut crate::lmem::lua_Page = ptr::null_mut();
+    (*g).freegcopages.fill(ptr::null_mut());
+    (*g).gcdisabled += 1;
+    while page != old {
+        let next = crate::lmem::luaM_getnextpage(page);
+        (*page).sealed = true;
+        let (steps, survived) = sweepgcopage::<true>(L, page);
+        if survived {
+            if first_survivor.is_null() {
+                first_survivor = page;
+            }
+            // The free slots of a sealed page cannot be reused until a
+            // major. Include them in the pressure from promotion.
+            let used = (*page).busy_blocks as usize * (*page).block_size as usize;
+            (*g).gcsealedbytes += (*page).page_size as usize - used;
+        }
+        work += steps * GC_SWEEPPAGESTEPCOST;
+        page = next;
+    }
+    (*g).gcdisabled -= 1;
+    if !first_survivor.is_null() {
+        (*g).gcoldpages = first_survivor;
+    }
+    // Avoid shrinking and regrowing small string tables on every minor.
+    if (*g).strt.size > 8192 {
+        shrinkbuffers(L);
+    }
+    (*g).gcstate = GCSpause;
+    work
+}
+
+unsafe fn startmajor(L: *mut lua_State) {
+    let g = (*L).global;
+    debug_assert!((*g).gcstate == GCSpause);
+    (*g).gcmajor = true;
+    (*g).gcoldpages = ptr::null_mut();
+    (*g).gcrescan = ptr::null_mut();
+    // Incremental pacing estimates are based on previous major cycles.
+    // Their accumulated error predates the nursery's heap and trigger.
+    (*g).gcstats.triggerterms.fill(0);
+    (*g).gcstats.triggertermpos = 0;
+    (*g).gcstats.triggerintegral = 0;
+    crate::lmem::luaM_unsealpages(g);
+    crate::lmem::luaM_visitgco(L, &mut |_, o| makewhite(g, o));
+    makewhite(g, (*g).mainthread as *mut GCObject);
+}
+
+unsafe fn startnursery(g: *mut global_State) {
+    // Incremental atomic leaves active threads on grayagain. Sweep resets
+    // their colors, so those links are no longer valid marking work.
+    (*g).grayagain = ptr::null_mut();
+    (*g).gcmajor = false;
+    (*g).gclowyield = 0;
+    (*g).gcsealedbytes = 0;
+    (*g).gcmajorlimit = (*g).totalbytes.saturating_add(((*g).totalbytes / 2).max(1024 * 1024));
+}
+
+fn nursery_budget(live: usize) -> usize {
+    (live / 16).clamp(64 * 1024, 256 * 1024)
+}
+
+unsafe fn use_nursery(g: *const global_State) -> bool {
+    // Minors avoid repeatedly traversing a large live heap during string
+    // churn. Smaller heaps and table-heavy growth keep incremental pacing.
+    let live = (*g).gcstats.endtotalsizebytes;
+    let growth = (*g).totalbytes.saturating_sub(live);
+    let strings = (*g).strt.nuse.saturating_sub((*g).gcstrings) as usize;
+    let stable = !(*g).gcmajor || live.abs_diff((*g).gcpreviouslive) <= live / 16;
+    live >= 4 * 1024 * 1024 && stable && strings >= 512 && strings >= growth / 80
 }
 
 unsafe fn gcstep(L: *mut lua_State, limit: usize) -> usize {
@@ -881,6 +1006,45 @@ pub unsafe fn luaC_step(L: *mut lua_State, assist: bool) -> usize {
     if let Some(interrupt) = (*g).cb.interrupt {
         interrupt(L, 0);
     }
+    if (*g).gcgenerational && (*g).gcstate == GCSpause {
+        let eligible = assist && use_nursery(g);
+        if (*g).gcmajor && eligible {
+            startnursery(g);
+        }
+        let before = (*g).totalbytes;
+        if eligible && (*g).gclowyield < 2 && before.saturating_add((*g).gcsealedbytes) < (*g).gcmajorlimit {
+            let start = crate::los::lua_clock();
+            let work = minor(L);
+            let budget = nursery_budget((*g).totalbytes);
+            if before.saturating_sub((*g).totalbytes) < budget / 2 {
+                (*g).gclowyield += 1;
+            } else {
+                (*g).gclowyield = 0;
+            }
+            (*g).GCthreshold = (*g).totalbytes.saturating_add(budget);
+            (*g).gcstats.starttimestamp = start;
+            (*g).gcstats.endtimestamp = crate::los::lua_clock();
+            (*g).gcstats.endtotalsizebytes = (*g).totalbytes;
+            (*g).gcstats.heapgoalsizebytes = (*g).GCthreshold;
+            (*g).gcstrings = (*g).strt.nuse;
+            if let Some(interrupt) = (*g).cb.interrupt {
+                interrupt(L, GCSpause as i32);
+            }
+            return work * 100 / (*g).gcstepmul as usize;
+        }
+        if !(*g).gcmajor {
+            if assist && !eligible {
+                // The allocation pattern changed. Retire the nursery and
+                // reclaim its old pages before pacing the new workload.
+                luaC_fullgc(L);
+                if let Some(interrupt) = (*g).cb.interrupt {
+                    interrupt(L, GCSpause as i32);
+                }
+                return 0;
+            }
+            startmajor(L);
+        }
+    }
     if (*g).gcstate == GCSpause {
         (*g).gcstats.starttimestamp = crate::los::lua_clock();
     }
@@ -895,8 +1059,11 @@ pub unsafe fn luaC_step(L: *mut lua_State, assist: bool) -> usize {
     let actualstepsize = work * 100 / (*g).gcstepmul as usize;
     if (*g).gcstate == GCSpause {
         let heapgoal = ((*g).totalbytes / 100) * (*g).gcgoal as usize;
-        let heaptrigger = getheaptrigger(g, heapgoal);
-        (*g).GCthreshold = heaptrigger;
+        (*g).GCthreshold = getheaptrigger(g, heapgoal);
+        if (*g).gcmajor {
+            (*g).gcpreviouslive = (*g).gcstats.endtotalsizebytes;
+            (*g).gcstrings = (*g).strt.nuse;
+        }
         (*g).gcstats.heapgoalsizebytes = heapgoal;
         (*g).gcstats.endtimestamp = crate::los::lua_clock();
         (*g).gcstats.endtotalsizebytes = (*g).totalbytes;
@@ -914,6 +1081,9 @@ pub unsafe fn luaC_step(L: *mut lua_State, assist: bool) -> usize {
 
 pub unsafe fn luaC_fullgc(L: *mut lua_State) {
     let g = (*L).global;
+    if generational(g) {
+        startmajor(L);
+    }
     if keepinvariant(g) {
         (*g).sweepgcopage = (*g).allgcopages;
         (*g).gray = ptr::null_mut();
@@ -944,6 +1114,10 @@ pub unsafe fn luaC_fullgc(L: *mut lua_State) {
     }
     (*g).gcstats.heapgoalsizebytes = heapgoalsizebytes;
     (*g).gcstats.endtimestamp = crate::los::lua_clock();
+    if (*g).gcmajor {
+        (*g).gcpreviouslive = (*g).gcstats.endtotalsizebytes;
+        (*g).gcstrings = (*g).strt.nuse;
+    }
     (*g).gcstats.endtotalsizebytes = (*g).totalbytes;
 }
 

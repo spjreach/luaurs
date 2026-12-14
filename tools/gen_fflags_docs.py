@@ -24,6 +24,7 @@ ALIAS_MODES = {
 OBSERVABLE_EFFECTS = {
     "GC_GOAL": "Yes (GC timing and heap usage)",
     "GC_STEP_SIZE": "Yes (GC timing and heap usage)",
+    "LuaursGenerationalGC": "Yes (GC timing and heap usage)",
     "INLINE_THRESHOLD": "Yes (bytecode and call frames)",
     "INLINE_THRESHOLD_MAX_BOOST": "Yes (bytecode and call frames)",
     "INLINE_DEPTH": "Yes (bytecode and call frames)",

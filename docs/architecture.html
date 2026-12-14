@@ -96,7 +96,8 @@
 <p><code>jit/</code> records from the single-step VM and optimizes recorded IR into native traces. Hooks on hot paths allow the recorder to enter from native code, and side exits restore VM state.</p></li>
 </ol>
 <h2 id="gc">Garbage collection</h2>
-<p>The runtime uses an incremental, non-generational mark-and-sweep collector. <code>lgc.rs</code> marks roots and reachable objects, uses write barriers to preserve marking invariants, cleans weak tables during the atomic phase, and sweeps allocator pages in steps. Allocation and heap goals influence pacing. Rust-side handles use registry references to keep VM objects alive.</p>
+<p>The default collector is incremental mark-and-sweep. <code>lgc.rs</code> marks roots and reachable objects, uses write barriers to preserve marking invariants, cleans weak tables during the atomic phase, and sweeps allocator pages in steps. Allocation and heap goals influence pacing. Rust-side handles use registry references to keep VM objects alive.</p>
+<p>The opt-in <code>LuaursGenerationalGC</code> flag uses young pages during string churn once two collections show a stable live heap of at least 4 MiB. Minor cycles promote pages that contain survivors. Write barriers track stores from old objects. Incremental major cycles collect the old pages as the heap grows, and a full collection ends nursery mode when the allocation pattern changes. Explicit GC steps and full collections use the incremental collector.</p>
 <h2 id="roadmap">Roadmap</h2>
 <p>See <code>TODO.md</code> at the repository root for current port status, performance investigations and the outstanding tracing-JIT correctness work.</p>
 </article>

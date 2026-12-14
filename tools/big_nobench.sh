@@ -30,46 +30,47 @@ case $(uname -s) in
         }
         ;;
 esac
-failed=0
-count=0
-cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache"
-for case in $cases; do
-    script="tools/tc/$case.lua"
-    for regs in 99 1; do
-        for hot in 56 2 1; do
-            count=$((count + 1))
-            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_REGS=$regs LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "") ||
-                [[ $result != "exit 0" && $result != "exit 1" ]] ||
-                ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
-                echo "$case BAD regs=$regs hotloop=$hot ($result)" >&2
-                failed=$((failed + 1))
-            fi
+matrix() {
+    local failed=0 count=0 cases case regs hot mode script result flags shorttrip gcexit
+    cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache"
+    for case in $cases; do
+        script="tools/tc/$case.lua"
+        for regs in 99 1; do
+            for hot in 56 2 1; do
+                count=$((count + 1))
+                if ! result=$(LUAU_TRACE=1 LUAU_TRACE_REGS=$regs LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "") ||
+                    [[ $result != "exit 0" && $result != "exit 1" ]] ||
+                    ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
+                    echo "$case BAD regs=$regs hotloop=$hot ($result)" >&2
+                    failed=$((failed + 1))
+                fi
+            done
         done
     done
-done
-# stress: tracing on the plain interpreter, traces entered even on a
-# loop's last iterations, and GC exits (sunk tables rebuilt) at every back
-# edge of traces that allocate
-for case in $cases; do
-    script="tools/tc/$case.lua"
-    for mode in interp shorttrip gcexit; do
-        for hot in 56 2; do
-            count=$((count + 1))
-            flags= shorttrip=1 gcexit=
-            [[ $mode = interp ]] && flags=--no-codegen
-            [[ $mode = shorttrip ]] && shorttrip=0
-            [[ $mode = gcexit ]] && gcexit=1
-            if ! result=$(LUAU_TRACE=1 LUAU_TRACE_SHORTTRIP=$shorttrip LUAU_TRACE_GCEXIT=$gcexit LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "$flags") ||
-                [[ $result != "exit 0" && $result != "exit 1" ]] ||
-                ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
-                echo "$case BAD $mode hotloop=$hot ($result)" >&2
-                failed=$((failed + 1))
-            fi
+    # stress: tracing on the plain interpreter, traces entered even on a
+    # loop's last iterations, and GC exits (sunk tables rebuilt) at every back
+    # edge of traces that allocate
+    for case in $cases; do
+        script="tools/tc/$case.lua"
+        for mode in interp shorttrip gcexit; do
+            for hot in 56 2; do
+                count=$((count + 1))
+                flags= shorttrip=1 gcexit=
+                [[ $mode = interp ]] && flags=--no-codegen
+                [[ $mode = shorttrip ]] && shorttrip=0
+                [[ $mode = gcexit ]] && gcexit=1
+                if ! result=$(LUAU_TRACE=1 LUAU_TRACE_SHORTTRIP=$shorttrip LUAU_TRACE_GCEXIT=$gcexit LUAU_TRACE_HOTLOOP=$hot safe_run "$script" "$flags") ||
+                    [[ $result != "exit 0" && $result != "exit 1" ]] ||
+                    ! cat "$temp/stdout" "$temp/stdout.err" | diff --strip-trailing-cr -q - "tools/tc/ref_$case.txt"; then
+                    echo "$case BAD $mode hotloop=$hot ($result)" >&2
+                    failed=$((failed + 1))
+                fi
+            done
         done
     done
-done
-echo "matrix: $((count - failed))/$count passed"
-[[ $failed = 0 ]]
+    echo "matrix: $((count - failed))/$count passed"
+    [[ $failed = 0 ]]
+}
 
 sweep() {
     if ! bash sweep.sh > "$temp/result" 2>&1; then
@@ -78,31 +79,40 @@ sweep() {
     fi
     grep -xE '=== [0-9]+ passed, 0 failed ===' "$temp/result"
 }
-for hot in 56 2 1; do LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=$hot sweep; done
-LUAU_TRACE=1 LUAU_TRACE_REGS=2 sweep
-sweep
-for hot in 56 2 1; do
-    LUAU_TRACE_HOTLOOP=$hot TRACE=1 bash tools/jitdiff.sh
-    LUAU_TRACE_HOTLOOP=$hot TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
-done
-LUAU_TRACE_REGS=1 TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
-# Exercise generic calls for builtins that default to inline trace IR or
-# leave the loop to the method JIT.
-for suite in tests/jit tests/trace; do
-    LUAU_TRACE_KEEPBUILTINS=1 LUAU_TRACE_HOTLOOP=2 TRACE=1 SUITE=$suite bash tools/jitdiff.sh
-done
-# stress: traces that allocate take their GC exit (sunk tables rebuilt) at
-# every back edge
-for suite in tests/jit tests/trace; do
-    LUAU_TRACE_GCEXIT=1 LUAU_TRACE_HOTLOOP=2 TRACE=1 SUITE=$suite bash tools/jitdiff.sh
-done
-# stress: tracing on the plain interpreter, and traces entered even on a
-# loop's last iterations (LUAU_TRACE_SHORTTRIP=0)
-for hot in 56 2; do
-    for suite in tests/jit tests/trace; do
-        LUAU_TRACE_HOTLOOP=$hot TRACE=1 STRESS=1 SUITE=$suite bash tools/jitdiff.sh
+conformance_and_jits() {
+    local hot suite
+    matrix
+    for hot in 56 2 1; do LUAU_TRACE=1 LUAU_TRACE_HOTLOOP=$hot sweep; done
+    LUAU_TRACE=1 LUAU_TRACE_REGS=2 sweep
+    sweep
+    for hot in 56 2 1; do
+        LUAU_TRACE_HOTLOOP=$hot TRACE=1 bash tools/jitdiff.sh
+        LUAU_TRACE_HOTLOOP=$hot TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
     done
-done
+    LUAU_TRACE_REGS=1 TRACE=1 SUITE=tests/trace bash tools/jitdiff.sh
+    # Exercise generic calls for builtins that default to inline trace IR or
+    # leave the loop to the method JIT.
+    for suite in tests/jit tests/trace; do
+        LUAU_TRACE_KEEPBUILTINS=1 LUAU_TRACE_HOTLOOP=2 TRACE=1 SUITE=$suite bash tools/jitdiff.sh
+    done
+    # stress: traces that allocate take their GC exit (sunk tables rebuilt) at
+    # every back edge
+    for suite in tests/jit tests/trace; do
+        LUAU_TRACE_GCEXIT=1 LUAU_TRACE_HOTLOOP=2 TRACE=1 SUITE=$suite bash tools/jitdiff.sh
+    done
+    # stress: tracing on the plain interpreter, and traces entered even on a
+    # loop's last iterations (LUAU_TRACE_SHORTTRIP=0)
+    for hot in 56 2; do
+        for suite in tests/jit tests/trace; do
+            LUAU_TRACE_HOTLOOP=$hot TRACE=1 STRESS=1 SUITE=$suite bash tools/jitdiff.sh
+        done
+    done
+}
+
+echo "incremental GC"
+LUAU_GENERATIONAL_GC=0 conformance_and_jits
+echo "generational GC"
+LUAU_GENERATIONAL_GC=1 conformance_and_jits
 # every benchmark program run traced as with the method JIT: reported, not
 # gating (tracing is opt-in, and several traced failures depend on GC timing,
 # so they come and go; see tools/trace_known_failures.txt and TODO.md)
