@@ -1,0 +1,10 @@
+504501	1001	2	2
+false	./tools/tc/globcache.lua:14: attempt to perform arithmetic (add) on number and nil
+106047	1101	5	5
+116050	1201	5	5
+126050	1301	5	5
+15762598695796722	51	get MISSING	set NEWG=7	get MISSING
+60
+false	./tools/tc/globcache.lua:62: attempt to modify a readonly table
+two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one,two,one
+2000	300	599

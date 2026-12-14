@@ -37,6 +37,8 @@ pub struct NativeProto {
     /// the version this one replaced (frames may still have been running
     /// it); freed together with this one
     pub prev: *mut NativeProto,
+    /// GETGLOBAL caches, 2 words per instruction (see `trans::GLOBAL_CELLS`)
+    pub cells: Box<[usize]>,
 }
 
 impl Drop for NativeProto {
@@ -968,9 +970,13 @@ pub unsafe fn compile_proto(p: *mut Proto) -> bool {
 
 /// Translates and places `p`'s code; returns its NativeProto.
 unsafe fn build(p: *mut Proto, generic: bool, bailed: &[(u32, u8, u8)]) -> Option<*mut NativeProto> {
-    let Some((mut code, mut offs)) = super::trans::translate(p, generic, bailed) else { return None };
-    let table_fixup = offs.pop().flatten().unwrap() as usize;
     let n = (*p).sizecode as usize;
+    let mut cells = vec![0usize; 2 * n].into_boxed_slice();
+    super::trans::GLOBAL_CELLS.with(|c| c.set(cells.as_mut_ptr()));
+    let translated = super::trans::translate(p, generic, bailed);
+    super::trans::GLOBAL_CELLS.with(|c| c.set(std::ptr::null_mut()));
+    let Some((mut code, mut offs)) = translated else { return None };
+    let table_fixup = offs.pop().flatten().unwrap() as usize;
     let mut table = vec![0usize; n].into_boxed_slice();
     let table_addr = table.as_ptr() as u64;
     code[table_fixup..table_fixup + 8].copy_from_slice(&table_addr.to_le_bytes());
@@ -1002,5 +1008,5 @@ unsafe fn build(p: *mut Proto, generic: bool, bailed: &[(u32, u8, u8)]) -> Optio
         let path = std::path::Path::new(&dir).join(format!("{}_{}_{:x}.bin", name, (*p).linedefined, base));
         let _ = std::fs::write(path, &code);
     }
-    Some(Box::into_raw(Box::new(NativeProto { table_ptr, table, code: (base, code.len()), prev: std::ptr::null_mut() })))
+    Some(Box::into_raw(Box::new(NativeProto { table_ptr, table, code: (base, code.len()), prev: std::ptr::null_mut(), cells })))
 }

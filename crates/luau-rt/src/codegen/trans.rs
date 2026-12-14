@@ -51,6 +51,9 @@ struct Site {
     /// tracing JIT hot counter of the loop instruction at `i` (0: none):
     /// the stub calls `jit::native_loop_hook` instead of the step
     hook: usize,
+    /// GETGLOBAL slot cache (cell address, key string) for the stub to
+    /// fill before the step (0: none)
+    cell: (usize, usize),
 }
 
 struct Edge {
@@ -163,6 +166,7 @@ impl<'f> Tr<'f> {
             next_i: 0,
             carry_fail: None,
             hook: 0,
+            cell: (0, 0),
         });
         self.slow_cache = Some((self.st.ver, bail, l));
         l
@@ -190,6 +194,7 @@ impl<'f> Tr<'f> {
             next_i: 0,
             carry_fail: None,
             hook: ctr as usize,
+            cell: (0, 0),
         });
         self.a.mov_ri(R::Rax, ctr as u64);
         self.a.add32_mi(R::Rax, 0, -1);
@@ -269,6 +274,7 @@ impl<'f> Tr<'f> {
             next_i: 0,
             carry_fail: Some(head),
             hook: 0,
+            cell: (0, 0),
         });
         l
     }
@@ -541,6 +547,37 @@ impl<'f> Tr<'f> {
         a.jcc(Cond::NE, s);
         a.cmp32_mi(R::Rcx, TT, LUA_TNIL);
         a.jcc(Cond::E, s);
+    }
+
+    /// GETGLOBAL / SETGLOBAL: rax = the environment, rcx = the node holding
+    /// string `kgc` with a non-nil value, else the slow path (returned).
+    /// The node comes from a per-instruction cache (the node array it is in
+    /// and the node) that the slow path fills. The bytecode's 8-bit slot
+    /// hint, what C++ uses, can't reach past node 255: in a big global
+    /// table most lookups missed it.
+    fn global_node(&mut self, kgc: usize) -> Label {
+        let s = self.slow(false);
+        let cell = GLOBAL_CELLS.with(|c| c.get()) as usize + self.i * 16;
+        if let Some(site) = self.sites.last_mut().filter(|x| x.label == s) {
+            site.cell = (cell, kgc);
+        }
+        let a = &mut self.a;
+        a.load(R::Rax, R::R15, OFF_CL_ENV);
+        a.mov_ri(R::Rdx, cell as u64);
+        a.load(R::Rcx, R::Rax, OFF_T_NODE);
+        a.cmp_rm(R::Rcx, R::Rdx, 0);
+        a.jcc(Cond::NE, s);
+        a.load(R::Rcx, R::Rdx, 8);
+        a.load32(R::Rdx, R::Rcx, NODE_KEYTT);
+        a.and32_ri(R::Rdx, 0xf);
+        a.cmp32_ri(R::Rdx, LUA_TSTRING);
+        a.jcc(Cond::NE, s);
+        a.mov_ri(R::Rdx, kgc as u64);
+        a.cmp_rm(R::Rdx, R::Rcx, NODE_KEY);
+        a.jcc(Cond::NE, s);
+        a.cmp32_mi(R::Rcx, TT, LUA_TNIL);
+        a.jcc(Cond::E, s);
+        s
     }
 
     /// Branches to the slow path if storing R(ra) into the table/upvalue
@@ -3134,6 +3171,27 @@ unsafe extern "sysv64" fn jit_getn(t: *mut LuaTable) -> u64 {
 }
 
 /// `luaH_get` for native code (no allocation, never raises).
+thread_local! {
+    /// The GETGLOBAL caches of the function being translated: 16 bytes per
+    /// instruction (node array, node), owned by its `NativeProto`.
+    pub(super) static GLOBAL_CELLS: std::cell::Cell<*mut usize> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+/// Fills a GETGLOBAL cache: the node holding `key` in `env` (a value is
+/// stored at the start of its node), or nothing when it isn't there.
+unsafe extern "sysv64" fn jit_global_fill(cell: *mut usize, env: *mut LuaTable, key: *mut TString) {
+    let v = crate::ltable::luaH_getstr(env, key) as usize;
+    let node = (*env).node as usize;
+    let size = 1usize << (*env).lsizenode;
+    let end = node + size * std::mem::size_of::<LuaNode>();
+    if v >= node && v < end {
+        *cell = node;
+        *cell.add(1) = v;
+    } else {
+        *cell = 0;
+    }
+}
+
 unsafe extern "sysv64" fn jit_luah_get(t: *mut LuaTable, key: *const TValue) -> *const TValue {
     crate::ltable::luaH_get(t, key)
 }
@@ -3828,11 +3886,21 @@ unsafe fn translate_pass(
             if (*kv).tt != LUA_TSTRING {
                 done = false;
             } else {
-                let s = tr.slow(false);
-                tr.a.load(R::Rax, R::R15, OFF_CL_ENV);
-                let cslot = tr.pc(i) + 3;
-                tr.node_at(R::Rax, cslot, (*kv).value.gc as usize, s);
+                let _s = tr.global_node((*kv).value.gc as usize);
                 tr.load_tv(ra, R::Rcx, 0, i + 2);
+            }
+        } else if is(O::SetGlobal) {
+            let kv = (*p).k.add(aux as usize);
+            if (*kv).tt != LUA_TSTRING {
+                done = false;
+            } else {
+                // an existing global of a writable environment (as the
+                // interpreter's fast path; new keys take the step)
+                let s = tr.global_node((*kv).value.gc as usize);
+                tr.a.cmp8_mi(R::Rax, OFF_T_READONLY, 0);
+                tr.a.jcc(Cond::NE, s);
+                tr.barrier(R::Rax, OFF_T_MARKED, ra);
+                tr.copy_to_mem(R::Rcx, 0, ra);
             }
         } else if is(O::GetImport) {
             let kd = (insn >> 16) as usize;
@@ -4066,6 +4134,12 @@ unsafe fn translate_pass(
         let op = op_of(insn);
         let step = STEPS[op as usize]? as usize;
         let pc = code as usize + s.i * 4;
+        if s.cell.0 != 0 {
+            a.mov_ri(R::Rdi, s.cell.0 as u64);
+            a.load(R::Rsi, R::R15, OFF_CL_ENV);
+            a.mov_ri(R::Rdx, s.cell.1 as u64);
+            a.call_abs(jit_global_fill as usize);
+        }
         if s.hook != 0 {
             // rax = 0: left the VM; 1: interpret the frame on top; else the
             // pc to continue at in this function
