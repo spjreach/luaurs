@@ -617,9 +617,15 @@ unsafe fn freeobj(L: *mut lua_State, o: *mut GCObject) {
 
 unsafe fn shrinkbuffers(L: *mut lua_State) {
     let g = (*L).global;
-    // (as C++: halved below a quarter full. The table counts in the heap
-    // size the GC paces against: a bigger one keeps the heap goal up)
-    if (*g).strt.nuse < ((*g).strt.size / 4) as u32 && (*g).strt.size > LUA_MINSTRTABSIZE * 2 {
+    (*g).strt.swept = (*g).strt.nuse;
+    // Halved below a quarter full, as C++, but counting the strings the
+    // table held over the cycle (`peak`, dead ones included): a churn that
+    // fills the table each cycle would otherwise halve it after every sweep
+    // and regrow it before the next, rehashing twice a cycle. (The table
+    // counts in the heap size the GC paces against: one kept far bigger
+    // than the live strings keeps the heap goal up, so nothing looser.)
+    let demand = (*g).strt.nuse.max((*g).strt.peak);
+    if demand < ((*g).strt.size / 4) as u32 && (*g).strt.size > LUA_MINSTRTABSIZE * 2 {
         let ns = (*g).strt.size / 2;
         let _ = luaD_rawrunprotected(L, &mut || luaS_resize(L, ns));
     }
@@ -750,6 +756,7 @@ unsafe fn atomic(L: *mut lua_State) -> usize {
     work += cleartable(L, (*g).weak);
     (*g).weak = ptr::null_mut();
     work += clearupvals(L);
+    (*g).strt.peak = (*g).strt.nuse;
     (*g).currentwhite = otherwhite(g);
     (*g).sweepgcopage = (*g).allgcopages;
     (*g).gcstate = GCSsweep;
@@ -833,6 +840,7 @@ unsafe fn minor(L: *mut lua_State) -> usize {
         weak = next;
     }
     work += clearupvals(L);
+    (*g).strt.peak = (*g).strt.nuse;
     (*g).currentwhite = otherwhite(g);
     (*g).gcstate = GCSsweep;
 

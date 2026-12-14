@@ -800,6 +800,11 @@ pub struct stringtable {
     pub saltmult: u32,
     pub saltadd: u32,
     pub hashshift: u8,
+    /// `nuse` at the last atomic phase: the strings the table held, dead
+    /// ones included, over the cycle (fits in the struct's padding)
+    pub peak: u32,
+    /// `nuse` after the last sweep: the strings that survived it
+    pub swept: u32,
 }
 
 #[repr(C)]

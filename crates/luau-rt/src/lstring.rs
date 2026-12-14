@@ -62,14 +62,28 @@ pub fn luaS_hash(s: &[u8]) -> u32 {
     h
 }
 
+/// The bucket array lives outside the GC heap: it is not counted in
+/// `totalbytes`. Counted, a churn that grows it raises the heap goal, which
+/// lets more dead strings pile up before the next cycle, which grows it
+/// again. (`collectgarbage("count")` differs from C++ by the array's size.)
+/// Tried and slower: open addressing with the hash stored by the pointer
+/// (16-byte slots; a miss probes to the end of its run).
+fn strtab_layout(size: usize) -> std::alloc::Layout {
+    std::alloc::Layout::array::<*mut TString>(size.max(1)).unwrap()
+}
+
+pub unsafe fn luaS_freehash(hash: *mut *mut TString, size: usize) {
+    std::alloc::dealloc(hash as *mut u8, strtab_layout(size));
+}
+
 unsafe fn luaS_rehash(L: *mut lua_State, newsize: i32, saltmult: u32, saltadd: u32) {
     let g = (*L).global;
-    let newhash: *mut *mut TString = luaM_newarray(L, newsize as usize, 0);
+    let newhash = std::alloc::alloc_zeroed(strtab_layout(newsize as usize)) as *mut *mut TString;
+    if newhash.is_null() {
+        crate::ldo::luaD_throw(L, LUA_ERRMEM);
+    }
     let tb = ptr::addr_of_mut!((*g).strt);
     let hashshift = (32 - luaO_log2(newsize as u32)) as u8;
-    for i in 0..newsize as usize {
-        *newhash.add(i) = ptr::null_mut();
-    }
     for i in 0..(*tb).size as usize {
         let mut p = *(*tb).hash.add(i);
         while !p.is_null() {
@@ -81,12 +95,31 @@ unsafe fn luaS_rehash(L: *mut lua_State, newsize: i32, saltmult: u32, saltadd: u
             p = next;
         }
     }
-    luaM_freearray(L, (*tb).hash, (*tb).size as usize, 0);
+    if !(*tb).hash.is_null() {
+        luaS_freehash((*tb).hash, (*tb).size as usize);
+    }
     (*tb).size = newsize;
     (*tb).hash = newhash;
     (*tb).saltmult = saltmult;
     (*tb).saltadd = saltadd;
     (*tb).hashshift = hashshift;
+}
+
+/// Doubles the table. A table filling up with far more strings than the
+/// last sweep left is collecting garbage strings: when the GC is paused,
+/// this starts its cycle now rather than at the heap trigger. (A heap
+/// left big by other garbage, a dropped table say, puts the trigger far
+/// off, and every dead string until then stays in the table, missing the
+/// cache on each lookup.) A program interning many live strings gets at
+/// most one early cycle per doubling.
+#[cold]
+unsafe fn strtab_grow(L: *mut lua_State) {
+    let g = (*L).global;
+    let tb = ptr::addr_of_mut!((*g).strt);
+    if (*g).gcstate == GCSpause && (*tb).nuse > 2 * (*tb).swept.max(4096) {
+        (*g).GCthreshold = (*g).totalbytes;
+    }
+    luaS_resize(L, (*tb).size * 2);
 }
 
 pub unsafe fn luaS_resize(L: *mut lua_State, newsize: i32) {
@@ -122,7 +155,7 @@ unsafe fn newlstr(L: *mut lua_State, s: &[u8], h: u32, saltedh: u32) -> *mut TSt
     *(*tb).hash.add(bucket) = ts;
     (*tb).nuse += 1;
     if (*tb).nuse > (*tb).size as u32 && (*tb).size <= i32::MAX / 2 {
-        luaS_resize(L, (*tb).size * 2);
+        strtab_grow(L);
     }
     ts
 }
@@ -166,7 +199,7 @@ pub unsafe fn luaS_buffinish(L: *mut lua_State, ts: *mut TString) -> *mut TStrin
     *(*tb).hash.add(bucket) = ts;
     (*tb).nuse += 1;
     if (*tb).nuse > (*tb).size as u32 && (*tb).size <= i32::MAX / 2 {
-        luaS_resize(L, (*tb).size * 2);
+        strtab_grow(L);
     }
     ts
 }

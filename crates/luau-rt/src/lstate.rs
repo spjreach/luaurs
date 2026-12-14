@@ -72,7 +72,7 @@ unsafe fn close_state(L: *mut lua_State) {
     luaF_close(L, (*L).stack);
     luaC_freeall(L);
     if !(*g).strt.hash.is_null() {
-        luaM_freearray(L, (*g).strt.hash, (*g).strt.size as usize, 0);
+        crate::lstring::luaS_freehash((*g).strt.hash, (*g).strt.size as usize);
     }
     if !(*L).stack.is_null() {
         freestack(L, L);
