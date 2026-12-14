@@ -140,8 +140,25 @@ The owner's rule (top of this list): results identical, implementation free. Thi
 
 Profile of `s = "Luau_" .. tostring(i)`: 54% in the interning table (`luaS_newlstr` 39%, rehash 15%), 14% freeing dead strings, ~17% building them.
 
-1. [claude] **Stop rehashing the table every GC cycle.** Each sweep halves it and the churn regrows it. Shrink only when the table was under a quarter full over the whole cycle: count the cycle's peak, not the survivors.
-2. [claude] **Interning table built for cache misses.** Today it is chained buckets of `TString*`, so a probe touches the string itself. Use open addressing with the 32-bit hash stored next to each pointer: a miss then costs one cache line, not a chain walk. Sweep removes dead strings in one pass over the table, not one unlink per free.
+1. [x] [claude] **Stop rehashing the table every GC cycle** (`gcstr`, 2026-12-14). Three changes:
+   - shrink only when the table was under a quarter full over the whole cycle (the peak at atomic);
+   - the bucket array is allocated outside the GC heap, so growing it no longer raises the heap goal;
+   - when the table must grow past twice the strings that survived the last sweep, and the GC is paused, the cycle starts now. After the owner's 1M-element Table Write, the heap trigger was ~25 MB away and ~125k dead strings stayed interned. C++ avoided that only by when its cycle happened to fall.
+
+   Quiet machine, median of 5, ms:
+
+   | Case | Before | After | C++ |
+   |---|---:|---:|---:|
+   | Owner's String Operations | 146 | **101** | 129 |
+   | Fresh churn | 123 | 100 | 138 |
+   | After a big dead table | 126 | 99 | 127 |
+   | Steady state | 125 | 96 | 128 |
+
+   Cost: dropping a huge live table right after string churn can cost one extra cycle (small-table churn after it: ~40 → ~60 ms, once). gcbench total still improved (1868 → 1802).
+2. [open] **Interning table built for cache misses.** Tried, slower, kept on branch `exp-strtab-openaddr`: open addressing with the hash stored next to the pointer. The 16-byte slots double the table, and a miss probes to the end of its run: 120 vs 107 ms fresh, 180 vs 130 after a big table, even at half full. What is left, by profile: `luaS_newlstr` ~45% (chain walks touch each string) and freeing ~19% (unlink walks the chain again). Next ideas:
+   - an 8-byte slot (32-bit hash + 32-bit page-relative pointer);
+   - a bucket array of hash tags beside the chains;
+   - removing dead strings in one pass over the table at sweep instead of unlinking per free.
 3. [open] **Don't intern strings that never need it.** A concat or `tostring` result that only goes to a local, `print`, another concat or `#` never needs a lookup. Two ways to do it:
    - intern lazily, when the string is first used as a table key or compared by pointer;
    - in traces, fuse `"a" .. tostring(i) .. b` into one buffer write and one allocation, as LuaJIT's string buffers do.
