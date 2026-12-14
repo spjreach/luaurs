@@ -178,15 +178,22 @@ Profile of `s = "Luau_" .. tostring(i)`: 54% in the interning table (`luaS_newls
 ### P2. Values and tables (LuaJIT's 8-byte values against our 16)
 
 1. [open] **NaN-boxed 8-byte `TValue`** (multi-week, the biggest structural change). It halves the memory traffic of arrays, stacks and upvalues. It is the reason `table.insert` is 10 vs 5 ns and `pairs` 2.3 vs 1.5 ns against LuaJIT. Vectors need a boxed or out-of-line form, and C API users never see `TValue`. Prototype first: a branch with only arrays NaN-boxed, measured on `table.insert`, heapsort and binary-trees.
-2. [open] **Array part without per-slot tags** for all-number and all-table arrays (typed arrays behind a tag on the table, falling back on a mixed store).
-3. [open] **`pairs` / `ipairs` / `next`** fully compiled in the method JIT, not just in traces, with no call per step.
-4. [~] **Append (`t[#t+1]`, `table.insert`)** inline in the method JIT, with the length kept in the table header (no border search).
+2. [open] **Small hash parts in the table's own block** (branch `exp-colo-node`, not merged). Quiet machine, ms, 3 runs each:
+   - raytrace 510 → 460 (−10%), physics 632 → 589 (−7%), sql 933 → 906, air 620 → 603;
+   - but compiler-physics, whole run, 2700 → 3020 (+11%): AST nodes are cloned from small templates and then grow, paying for the room and the move-out.
+   - Colocating only DUPTABLE clones (not NEWTABLE) keeps the wins and makes richards neutral, but not compiler-physics.
+   - Needed: per-template growth feedback (a clone has no link to its template; 8 bytes per table is too much), or room only for templates whose clones were seen not to grow.
+3. [open] **Array part without per-slot tags** for all-number and all-table arrays (typed arrays behind a tag on the table, falling back on a mixed store).
+4. [open] **`pairs` / `ipairs` / `next`** fully compiled in the method JIT, not just in traces, with no call per step.
+5. [~] **Append (`t[#t+1]`, `table.insert`)** inline in the method JIT, with the length kept in the table header (no border search).
    - [x] (2026-12-14) `#t` follows an append inline: the cached border steps by one in `luaH_getn`'s fast path. 13.7 → 12.4 ns (C++ 14.7, LuaJIT 5.5). What is left is mostly GC marking of the growing array (P2.1).
    - `ipairs` in the method JIT: 2.9 ns per element, same as C++ (LuaJIT 0.5, our tracing JIT 0.84). FORGLOOP is native but stores its state and the value to the stack each step. Next: keep the index in a register and the value typed.
 
 ### P3. GC and allocation (see round 6 and its faster-GC roadmap)
 
 1. [sol] Generational young space: merged behind `LuaursGenerationalGC`. Widen it from string churn to tables and closures, then make it the default once it wins.
+   - Tried (2026-12-14): its trigger without the string conditions, live heap ≥ 4 MB / 1 MB / 256 KB. raytrace, physics, richards and sql all within noise or worse: the minor collector sweeps whole young pages, so tables need more than a new trigger.
+   - Tried: GC_GOAL 250 / 300 instead of 200. raytrace −15% at 300, but air +6–13%, and the owner's String Operations 55 → 244 ms at 250. Mixed: default unchanged.
 2. [open] Bump allocation in the young space; both JITs allocate inline (pointer bump + limit check, no call).
 3. [open] Write-barrier elision for stores into objects allocated in the same trace or block.
 4. [open] Pacing tuned for speed, not for C++'s numbers: a goal that adapts to the allocation rate, and sweeping that frees whole dead pages without visiting their objects.
