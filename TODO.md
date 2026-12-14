@@ -124,6 +124,58 @@ The owner saw `"Luau_" .. tostring(i)` 1.3x slower than C++ after a big table an
   - Not doing: **TLABs** (one mutator thread per VM: the young-space bump pointer already is the TLAB); **compaction / copying** (Luau exposes raw addresses: `lua_tostring` / userdata pointers in the C API, table and string addresses embedded in traces as constants; a copying nursery could move only objects whose address never escaped, hard to prove, and a non-moving young space gets most of the locality); **colored pointers / concurrent marking** (needs a read barrier on every pointer load in the interpreter and both JITs: slower everywhere).
 - Tried: keeping empty GC pages instead of freeing them (closure churn 115 vs 117 ms, no change); `GC_GOAL` 300 makes string churn 5x slower (bigger heap, more cache misses in interning), 150 within noise.
 
+## Plan: faster than C++ Luau and LuaJIT on everything (2026-12-13)
+
+The owner's rule (top of this list): results identical, implementation free. This is the list of what has to change to win everywhere, not only on the shootouts. A row counts as done only when it is **faster than both** C++ Luau (JIT) and LuaJIT 2.1, by interleaved A/B on a quiet machine.
+
+**What must not change**, because scripts can see it:
+- `luaS_hash` as the hash of table keys. It decides `pairs`/`next` order. The interning table may use a different hash or layout.
+- Error messages and bytecode (`tools/bccheck.sh`).
+- Number formatting.
+- Library semantics.
+
+### P1. Strings (today: C++ speed, the slowest row of the owner's benchmark)
+
+Profile of `s = "Luau_" .. tostring(i)`: 54% in the interning table (`luaS_newlstr` 39%, rehash 15%), 14% freeing dead strings, ~17% building them.
+
+1. [claude] **Stop rehashing the table every GC cycle.** Each sweep halves it and the churn regrows it. Shrink only when the table was under a quarter full over the whole cycle: count the cycle's peak, not the survivors.
+2. [claude] **Interning table built for cache misses.** Today it is chained buckets of `TString*`, so a probe touches the string itself. Use open addressing with the 32-bit hash stored next to each pointer: a miss then costs one cache line, not a chain walk. Sweep removes dead strings in one pass over the table, not one unlink per free.
+3. [open] **Don't intern strings that never need it.** A concat or `tostring` result that only goes to a local, `print`, another concat or `#` never needs a lookup. Two ways to do it:
+   - intern lazily, when the string is first used as a table key or compared by pointer;
+   - in traces, fuse `"a" .. tostring(i) .. b` into one buffer write and one allocation, as LuaJIT's string buffers do.
+
+   Every pointer-equality site must handle uninterned strings: list them first.
+4. [open] **Integer `tostring` / concat fast path.** Format integers without the general double formatter (same output). Cache recent small-integer strings.
+5. [open] **`string.format`:** parse each format string once and cache the spec, keyed by the interned format string.
+6. [open] **`string.sub`, `upper`, `byte`, `char`:** make single-character and short results free, with a preinterned table of all 256 one-byte strings.
+
+### P2. Values and tables (LuaJIT's 8-byte values against our 16)
+
+1. [open] **NaN-boxed 8-byte `TValue`** (multi-week, the biggest structural change). It halves the memory traffic of arrays, stacks and upvalues. It is the reason `table.insert` is 10 vs 5 ns and `pairs` 2.3 vs 1.5 ns against LuaJIT. Vectors need a boxed or out-of-line form, and C API users never see `TValue`. Prototype first: a branch with only arrays NaN-boxed, measured on `table.insert`, heapsort and binary-trees.
+2. [open] **Array part without per-slot tags** for all-number and all-table arrays (typed arrays behind a tag on the table, falling back on a mixed store).
+3. [open] **`pairs` / `ipairs` / `next`** fully compiled in the method JIT, not just in traces, with no call per step.
+4. [open] **Append (`t[#t+1]`, `table.insert`)** inline in the method JIT, with the length kept in the table header (no border search).
+
+### P3. GC and allocation (see round 6 and its faster-GC roadmap)
+
+1. [sol] Generational young space: merged behind `LuaursGenerationalGC`. Widen it from string churn to tables and closures, then make it the default once it wins.
+2. [open] Bump allocation in the young space; both JITs allocate inline (pointer bump + limit check, no call).
+3. [open] Write-barrier elision for stores into objects allocated in the same trace or block.
+4. [open] Pacing tuned for speed, not for C++'s numbers: a goal that adapts to the allocation rate, and sweeping that frees whole dead pages without visiting their objects.
+5. [open] Closure creation inline in the method JIT (round 6: still ~7 ns behind C++'s JIT per closure).
+
+### P4. JITs
+
+1. [open] **Tracing JIT on by default.** It needs a full benchmark run with no row slower than the method JIT, and a warm-up (trace build) cost low enough for short scripts.
+2. [open] **Trace build time.** The optimizer is 93 ms for 200 traces: fold and CSE while recording (as LuaJIT does) rather than in later passes.
+3. [open] **Method JIT:** register allocation across basic blocks, type feedback from the interpreter (specialize on observed types, with a guard), and inlining small Lua callees.
+4. [open] **Interpreter against LuaJIT's interpreter** (`--no-codegen` vs `luajit -joff`): measure it. LuaJIT's is hand-written assembly. If we trail, consider a generated threaded interpreter (one handler per opcode, the dispatch in each).
+
+### P5. Measuring "everything"
+
+1. [claude] **One matrix** (`tools/beat_all.sh`, at Idle, run only with the owner's OK). It covers every `bench/tests` program, the round-3 micro operations (section 3) and the owner's benchmark, in three columns (ours, C++ JIT, LuaJIT where the script runs there). A row is red if either reference beats us. This list is driven from its red rows.
+2. [claude] The README tables come from that matrix, not by hand.
+
 ## 1. Release and docs
 
 - [x] **v0.2.0 released** (2026-12-05): https://github.com/spjreach/luaurs/releases/tag/v0.2.0.
