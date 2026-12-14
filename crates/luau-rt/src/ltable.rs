@@ -948,8 +948,16 @@ pub unsafe fn luaH_getn(t: *mut LuaTable) -> i32 {
         if !ttisnil(arr.add((*t).sizearray as usize - 1)) && (*t).node == dummynode() {
             return (*t).sizearray;
         }
-        if boundary < (*t).sizearray && !ttisnil(arr.add(boundary as usize - 1)) && ttisnil(arr.add(boundary as usize)) {
-            return boundary;
+        if boundary < (*t).sizearray && !ttisnil(arr.add(boundary as usize - 1)) {
+            if ttisnil(arr.add(boundary as usize)) {
+                return boundary;
+            }
+            // one appended since (`t[#t + 1] = v`): the cached border
+            // follows it (updateaboundary, without the out-of-line call)
+            if boundary + 1 < (*t).sizearray && ttisnil(arr.add(boundary as usize + 1)) && (*t).lastfree < 0 {
+                (*t).lastfree = -(boundary + 1);
+                return boundary + 1;
+            }
         }
     }
     luaH_getn_slow(t, boundary)
