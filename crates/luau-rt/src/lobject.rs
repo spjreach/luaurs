@@ -984,6 +984,10 @@ pub struct global_State {
     pub gcmajorlimit: usize,
     pub gcsealedbytes: usize,
     pub gcpreviouslive: usize,
+    /// The one-byte strings, interned and fixed on first use (null until
+    /// then): `string.sub(s, i, i)`, `string.char(c)` and other one-byte
+    /// results skip hashing and the table
+    pub onechar: [*mut TString; 256],
 }
 
 #[repr(C)]

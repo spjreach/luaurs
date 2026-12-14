@@ -206,6 +206,22 @@ pub unsafe fn luaS_buffinish(L: *mut lua_State, ts: *mut TString) -> *mut TStrin
 
 pub unsafe fn luaS_newlstr(L: *mut lua_State, s: &[u8]) -> *mut TString {
     let g = (*L).global;
+    if s.len() == 1 {
+        let c = (*g).onechar[s[0] as usize];
+        if !c.is_null() {
+            return c;
+        }
+        let ts = newlstr_lookup(L, s);
+        luaS_fix(ts);
+        (*g).onechar[s[0] as usize] = ts;
+        return ts;
+    }
+    newlstr_lookup(L, s)
+}
+
+#[inline(always)]
+unsafe fn newlstr_lookup(L: *mut lua_State, s: &[u8]) -> *mut TString {
+    let g = (*L).global;
     let h = luaS_hash(s);
     let saltedh = salthash(h, (*g).strt.saltmult, (*g).strt.saltadd);
     let mut el = *(*g).strt.hash.add(tobucket(saltedh, (*g).strt.hashshift));
@@ -213,13 +229,22 @@ pub unsafe fn luaS_newlstr(L: *mut lua_State, s: &[u8]) -> *mut TString {
         // (the stored hash first: most other strings in the bucket differ
         // there, no byte compare)
         if (*el).hash == h && (*el).len as usize == s.len() {
-            let equal = if (8..=16).contains(&s.len()) {
-                // Two in-bounds words cover the whole string, including an overlapping tail.
+            let a = s.as_ptr();
+            let b = getstr(el);
+            let n = s.len();
+            // Two in-bounds loads cover the whole string, the second
+            // overlapping the first (no call to memcmp for short strings)
+            let equal = if (8..=16).contains(&n) {
                 let load = |p: *const u8| ptr::read_unaligned(p.cast::<u64>());
-                let a = s.as_ptr();
-                let b = getstr(el);
-                let tail = s.len() - 8;
-                load(a) == load(b) && load(a.add(tail)) == load(b.add(tail))
+                load(a) == load(b) && load(a.add(n - 8)) == load(b.add(n - 8))
+            } else if (4..8).contains(&n) {
+                let load = |p: *const u8| ptr::read_unaligned(p.cast::<u32>());
+                load(a) == load(b) && load(a.add(n - 4)) == load(b.add(n - 4))
+            } else if (2..4).contains(&n) {
+                let load = |p: *const u8| ptr::read_unaligned(p.cast::<u16>());
+                load(a) == load(b) && load(a.add(n - 2)) == load(b.add(n - 2))
+            } else if n == 1 {
+                *a == *b
             } else {
                 TString::bytes(el) == s
             };

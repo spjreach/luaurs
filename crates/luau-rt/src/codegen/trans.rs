@@ -2881,6 +2881,9 @@ impl<'f> Tr<'f> {
         } else {
             if op == O::FastCall1 as u8 {
                 self.a.mov_ri(R::R8, 0);
+            } else if op == O::FastCall as u8 {
+                // the arguments after the first follow it (as the interpreter)
+                self.a.lea(R::R8, R::R13, reg(rb as i32 + 1));
             } else if op == O::FastCall2K as u8 {
                 self.a.lea(R::R8, R::R14, reg(aux as i32));
             } else {
@@ -2945,7 +2948,9 @@ impl<'f> Tr<'f> {
         self.result_dead = nres == 0 && call_i + 1 < self.n && !super::live::has(&self.live[call_i + 1], dst) && !self.is_volatile[dst];
         if !self.t_builtin(a_of(insn) as u32, &args, dst, nres) {
             // not expanded inline: call the builtin's fast function directly
-            if variadic || nres < 0 || dbg_off(512) {
+            // (FASTCALL with its arguments already in the CALL's registers,
+            // as `string.sub(s, i, j)` compiles: a fixed count only)
+            if (variadic && b_of(call) == 0) || nres < 0 || dbg_off(512) {
                 return None;
             }
             self.t_fastcall_generic(op, a_of(insn) as u32, aux, &args, dst, nres as usize);
