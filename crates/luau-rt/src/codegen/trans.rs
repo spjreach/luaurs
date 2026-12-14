@@ -4009,12 +4009,21 @@ unsafe fn translate_pass(
                 a.jcc(Cond::E, s);
                 a.jmp(found);
                 a.bind(not_own);
-                // absent from the table only if that node has no chain
+                // the key's collision chain (a two-field object collides
+                // often): the next node, or absent at the chain's end
+                let absent = a.label();
                 a.load32(R::R8, R::Rdx, NODE_KEYTT);
-                a.cmp32_ri(R::R8, 16); // next == 0 <=> ttnext < 16
-                a.jcc(Cond::AE, s);
-                a.cmp32_ri(R::R8, 0);
-                a.jcc(Cond::L, s);
+                a.movsxd(R::R8, R::R8);
+                a.sar_ri(R::R8, 4); // next (signed, in nodes)
+                a.test_rr(R::R8, R::R8);
+                a.jcc(Cond::E, absent);
+                a.shl_ri(R::R8, NODE_SHIFT);
+                a.add_rr(R::Rdx, R::R8);
+                node_has_key(a, R::R9, not_own);
+                a.cmp32_mi(R::Rdx, TT, LUA_TNIL);
+                a.jcc(Cond::E, s);
+                a.jmp(found);
+                a.bind(absent);
                 // metatable with an __index table
                 a.load(R::R10, R::Rax, OFF_T_METATABLE);
                 a.test_rr(R::R10, R::R10);

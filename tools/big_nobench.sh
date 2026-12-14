@@ -32,7 +32,7 @@ case $(uname -s) in
 esac
 matrix() {
     local failed=0 count=0 cases case regs hot mode script result flags shorttrip gcexit
-    cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache globcache"
+    cases="strfmt hpairs strops append fields tostr strget regentry rectrace selfrec innerfirst rndassert storehoist setlistgc colo ccallmut kzero intfall accum modphi ifconv nested field call1 uvalias alias branchy gcstore builtins cmp methods multret tables sidecall ccalls misc forg meta mb inl forg2 closures vec cmpmm varargs byref callback yields multires narrow sink links sinkphi bodyre intind uvptr ictl concache globcache ncchain"
     for case in $cases; do
         script="tools/tc/$case.lua"
         for regs in 99 1; do
